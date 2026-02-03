@@ -204,29 +204,40 @@
       }
       return map;
     };
+    const colormapCache = /* @__PURE__ */ new Map();
     const getColormap = (preset) => {
+      const cached = colormapCache.get(preset);
+      if (cached) {
+        return cached;
+      }
+      let result = null;
       switch (preset) {
         case "hot":
-          return buildColormap([
+          result = buildColormap([
             { stop: 0, color: [0, 0, 0] },
             { stop: 0.4, color: [255, 0, 0] },
             { stop: 0.7, color: [255, 255, 0] },
             { stop: 1, color: [255, 255, 255] }
           ]);
+          break;
         case "cool":
-          return buildColormap([
+          result = buildColormap([
             { stop: 0, color: [0, 0, 0] },
             { stop: 0.5, color: [0, 128, 255] },
             { stop: 1, color: [255, 255, 255] }
           ]);
+          break;
         case "gray":
         case "":
-          return buildColormap(
+          result = buildColormap(
             [{ stop: 0, color: [0, 0, 0] }, { stop: 1, color: [255, 255, 255] }]
           );
+          break;
         default:
           return null;
       }
+      colormapCache.set(preset, result);
+      return result;
     };
     const clampByte = (value) => {
       if (value < 0) {
@@ -237,6 +248,30 @@
       }
       return value;
     };
+    const hexToRgb = (hex) => {
+      if (!hex) {
+        return null;
+      }
+      let cleaned = hex.trim();
+      if (cleaned.startsWith("#")) {
+        cleaned = cleaned.slice(1);
+      }
+      if (cleaned.length === 3) {
+        cleaned = cleaned.split("").map((ch) => ch + ch).join("");
+      }
+      if (cleaned.length !== 6) {
+        return null;
+      }
+      const value = parseInt(cleaned, 16);
+      if (Number.isNaN(value)) {
+        return null;
+      }
+      return [
+        value >> 16 & 255,
+        value >> 8 & 255,
+        value & 255
+      ];
+    };
     const boxBlur = (input, width, height, radius, grayscale) => {
       const size = width * height;
       const output = new Uint8ClampedArray(input.length);
@@ -245,6 +280,7 @@
         return output;
       }
       const windowSize = radius * 2 + 1;
+      const invWindowSize = 1 / windowSize;
       if (grayscale) {
         const temp2 = new Uint8ClampedArray(size);
         for (let y = 0; y < height; y += 1) {
@@ -254,7 +290,7 @@
             sum += input[y * width + cx];
           }
           for (let x = 0; x < width; x += 1) {
-            temp2[y * width + x] = Math.round(sum / windowSize);
+            temp2[y * width + x] = sum * invWindowSize + 0.5 | 0;
             const removeX = Math.max(0, x - radius);
             const addX = Math.min(width - 1, x + radius + 1);
             sum += input[y * width + addX] - input[y * width + removeX];
@@ -267,7 +303,7 @@
             sum += temp2[cy * width + x];
           }
           for (let y = 0; y < height; y += 1) {
-            output[y * width + x] = Math.round(sum / windowSize);
+            output[y * width + x] = sum * invWindowSize + 0.5 | 0;
             const removeY = Math.max(0, y - radius);
             const addY = Math.min(height - 1, y + radius + 1);
             sum += temp2[addY * width + x] - temp2[removeY * width + x];
@@ -289,9 +325,9 @@
         }
         for (let x = 0; x < width; x += 1) {
           const idx = (y * width + x) * 4;
-          temp[idx] = Math.round(sumR / windowSize);
-          temp[idx + 1] = Math.round(sumG / windowSize);
-          temp[idx + 2] = Math.round(sumB / windowSize);
+          temp[idx] = sumR * invWindowSize + 0.5 | 0;
+          temp[idx + 1] = sumG * invWindowSize + 0.5 | 0;
+          temp[idx + 2] = sumB * invWindowSize + 0.5 | 0;
           temp[idx + 3] = input[idx + 3];
           const removeX = Math.max(0, x - radius);
           const addX = Math.min(width - 1, x + radius + 1);
@@ -315,9 +351,9 @@
         }
         for (let y = 0; y < height; y += 1) {
           const idx = (y * width + x) * 4;
-          output[idx] = Math.round(sumR / windowSize);
-          output[idx + 1] = Math.round(sumG / windowSize);
-          output[idx + 2] = Math.round(sumB / windowSize);
+          output[idx] = sumR * invWindowSize + 0.5 | 0;
+          output[idx + 1] = sumG * invWindowSize + 0.5 | 0;
+          output[idx + 2] = sumB * invWindowSize + 0.5 | 0;
           output[idx + 3] = temp[idx + 3];
           const removeY = Math.max(0, y - radius);
           const addY = Math.min(height - 1, y + radius + 1);
@@ -330,25 +366,17 @@
       }
       return output;
     };
-    function applyPixelTransform(transform) {
+    function applyPixelTransformInPlace(transform) {
       return function(context, callback) {
-        $.Filters._applyPixelTransform(context, transform);
+        $.Filters._applyPixelTransformInPlace(context, transform);
         callback();
       };
-    }
-    function buildRowOffsets(width, height) {
-      const offsets = new Array(height);
-      const rowStride = width * 4;
-      for (let y = 0; y < height; y += 1) {
-        offsets[y] = y * rowStride;
-      }
-      return offsets;
     }
     function buildLuminance(data, width, height) {
       const length = width * height;
       const lum = $.Filters._ensureScratch(length);
       for (let i = 0, p = 0; p < length; i += 4, p += 1) {
-        lum[p] = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2] | 0;
+        lum[p] = 77 * data[i] + 150 * data[i + 1] + 29 * data[i + 2] >> 8;
       }
       return lum;
     }
@@ -360,19 +388,53 @@
       }
     }
     function convolvePixels(originalPixels, outputPixels, width, height, kernel, kernelSize, kernelHalfSize) {
-      const rowOffsets = buildRowOffsets(width, height);
-      for (let y = 0; y < height; y += 1) {
-        const rowOffset = rowOffsets[y];
-        for (let x = 0; x < width; x += 1) {
+      const rowStride = width * 4;
+      const interiorStartY = kernelHalfSize;
+      const interiorEndY = height - kernelHalfSize;
+      const interiorStartX = kernelHalfSize;
+      const interiorEndX = width - kernelHalfSize;
+      for (let y = interiorStartY; y < interiorEndY; y += 1) {
+        const rowOffset = y * rowStride;
+        for (let x = interiorStartX; x < interiorEndX; x += 1) {
           let r = 0;
           let g = 0;
           let b = 0;
           for (let j = 0; j < kernelSize; j += 1) {
+            const kernelRowOffset = (y + j - kernelHalfSize) * rowStride;
+            for (let i = 0; i < kernelSize; i += 1) {
+              const offset = kernelRowOffset + (x + i - kernelHalfSize) * 4;
+              const weight = kernel[j * kernelSize + i];
+              r += originalPixels[offset] * weight;
+              g += originalPixels[offset + 1] * weight;
+              b += originalPixels[offset + 2] * weight;
+            }
+          }
+          const outOffset = rowOffset + x * 4;
+          outputPixels[outOffset] = r;
+          outputPixels[outOffset + 1] = g;
+          outputPixels[outOffset + 2] = b;
+        }
+      }
+      for (let y = 0; y < height; y += 1) {
+        const rowOffset = y * rowStride;
+        const isInteriorY = y >= interiorStartY && y < interiorEndY;
+        for (let x = 0; x < width; x += 1) {
+          if (isInteriorY && x >= interiorStartX && x < interiorEndX) {
+            continue;
+          }
+          let r = 0;
+          let g = 0;
+          let b = 0;
+          for (let j = 0; j < kernelSize; j += 1) {
+            const pixelY = y + j - kernelHalfSize;
+            if (pixelY < 0 || pixelY >= height) {
+              continue;
+            }
+            const kernelRowOffset = pixelY * rowStride;
             for (let i = 0; i < kernelSize; i += 1) {
               const pixelX = x + i - kernelHalfSize;
-              const pixelY = y + j - kernelHalfSize;
-              if (pixelX >= 0 && pixelX < width && pixelY >= 0 && pixelY < height) {
-                const offset = rowOffsets[pixelY] + pixelX * 4;
+              if (pixelX >= 0 && pixelX < width) {
+                const offset = kernelRowOffset + pixelX * 4;
                 const weight = kernel[j * kernelSize + i];
                 r += originalPixels[offset] * weight;
                 g += originalPixels[offset + 1] * weight;
@@ -388,29 +450,62 @@
       }
     }
     function morphPixels(originalPixels, outputPixels, width, height, kernelSize, kernelHalfSize, comparator) {
-      const rowOffsets = buildRowOffsets(width, height);
-      for (let y = 0; y < height; y += 1) {
-        const rowOffset = rowOffsets[y];
-        for (let x = 0; x < width; x += 1) {
-          let offset = rowOffset + x * 4;
-          let r = originalPixels[offset];
-          let g = originalPixels[offset + 1];
-          let b = originalPixels[offset + 2];
+      const rowStride = width * 4;
+      const interiorStartY = kernelHalfSize;
+      const interiorEndY = height - kernelHalfSize;
+      const interiorStartX = kernelHalfSize;
+      const interiorEndX = width - kernelHalfSize;
+      for (let y = interiorStartY; y < interiorEndY; y += 1) {
+        const rowOffset = y * rowStride;
+        for (let x = interiorStartX; x < interiorEndX; x += 1) {
+          const centerOffset = rowOffset + x * 4;
+          let r = originalPixels[centerOffset];
+          let g = originalPixels[centerOffset + 1];
+          let b = originalPixels[centerOffset + 2];
           for (let j = 0; j < kernelSize; j += 1) {
+            const kernelRowOffset = (y + j - kernelHalfSize) * rowStride;
+            for (let i = 0; i < kernelSize; i += 1) {
+              const offset = kernelRowOffset + (x + i - kernelHalfSize) * 4;
+              r = comparator(originalPixels[offset], r);
+              g = comparator(originalPixels[offset + 1], g);
+              b = comparator(originalPixels[offset + 2], b);
+            }
+          }
+          outputPixels[centerOffset] = r;
+          outputPixels[centerOffset + 1] = g;
+          outputPixels[centerOffset + 2] = b;
+        }
+      }
+      for (let y = 0; y < height; y += 1) {
+        const rowOffset = y * rowStride;
+        const isInteriorY = y >= interiorStartY && y < interiorEndY;
+        for (let x = 0; x < width; x += 1) {
+          if (isInteriorY && x >= interiorStartX && x < interiorEndX) {
+            continue;
+          }
+          const centerOffset = rowOffset + x * 4;
+          let r = originalPixels[centerOffset];
+          let g = originalPixels[centerOffset + 1];
+          let b = originalPixels[centerOffset + 2];
+          for (let j = 0; j < kernelSize; j += 1) {
+            const pixelY = y + j - kernelHalfSize;
+            if (pixelY < 0 || pixelY >= height) {
+              continue;
+            }
+            const kernelRowOffset = pixelY * rowStride;
             for (let i = 0; i < kernelSize; i += 1) {
               const pixelX = x + i - kernelHalfSize;
-              const pixelY = y + j - kernelHalfSize;
-              if (pixelX >= 0 && pixelX < width && pixelY >= 0 && pixelY < height) {
-                offset = rowOffsets[pixelY] + pixelX * 4;
+              if (pixelX >= 0 && pixelX < width) {
+                const offset = kernelRowOffset + pixelX * 4;
                 r = comparator(originalPixels[offset], r);
                 g = comparator(originalPixels[offset + 1], g);
                 b = comparator(originalPixels[offset + 2], b);
               }
             }
           }
-          outputPixels[rowOffset + x * 4] = r;
-          outputPixels[rowOffset + x * 4 + 1] = g;
-          outputPixels[rowOffset + x * 4 + 2] = b;
+          outputPixels[centerOffset] = r;
+          outputPixels[centerOffset + 1] = g;
+          outputPixels[centerOffset + 2] = b;
         }
       }
     }
@@ -420,12 +515,6 @@
     function normalize3(v) {
       const len = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1;
       return [v[0] / len, v[1] / len, v[2] / len];
-    }
-    function sub3(a, b) {
-      return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    }
-    function scale3(v, s) {
-      return [v[0] * s, v[1] * s, v[2] * s];
     }
     function scaleMat3(m, s) {
       return [
@@ -572,15 +661,19 @@
         }
         return this._scratch;
       },
-      _applyPixelTransform: function(context, transform) {
+      _resetScratch: function() {
+        this._scratch = null;
+      },
+      _applyPixelTransformInPlace: function(context, transform) {
         const imgData = context.getImageData(0, 0, context.canvas.width, context.canvas.height);
         const pixels = imgData.data;
+        const out = [0, 0, 0, 0];
         for (let i = 0, pxl = pixels.length; i < pxl; i += 4) {
-          const result = transform(pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]);
-          pixels[i] = result[0];
-          pixels[i + 1] = result[1];
-          pixels[i + 2] = result[2];
-          pixels[i + 3] = result[3];
+          transform(pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3], out);
+          pixels[i] = out[0];
+          pixels[i + 1] = out[1];
+          pixels[i + 2] = out[2];
+          pixels[i + 3] = out[3];
         }
         context.putImageData(imgData, 0, 0);
       },
@@ -659,42 +752,56 @@
         if (threshold < 0 || threshold > 255) {
           throw new Error("Threshold must be between 0 and 255.");
         }
-        return applyPixelTransform((r, g, b) => {
-          const v = 0.2126 * r + 0.7152 * g + 0.0722 * b >= threshold ? 255 : 0;
-          return [v, v, v, 255];
+        return applyPixelTransformInPlace((r, g, b, _a, out) => {
+          const v = 54 * r + 183 * g + 19 * b >> 8 >= threshold ? 255 : 0;
+          out[0] = v;
+          out[1] = v;
+          out[2] = v;
+          out[3] = 255;
         });
       },
       SATURATION: function(adjustment) {
-        return applyPixelTransform((r, g, b, a) => {
-          const adj = adjustment * -0.01;
+        const adj = adjustment * -0.01;
+        return applyPixelTransformInPlace((r, g, b, a, out) => {
           const maxValue = Math.max(r, g, b);
-          const nextR = r !== maxValue ? r + (maxValue - r) * adj : r;
-          const nextG = g !== maxValue ? g + (maxValue - g) * adj : g;
-          const nextB = b !== maxValue ? b + (maxValue - b) * adj : b;
-          return [nextR, nextG, nextB, a];
+          out[0] = r !== maxValue ? r + (maxValue - r) * adj : r;
+          out[1] = g !== maxValue ? g + (maxValue - g) * adj : g;
+          out[2] = b !== maxValue ? b + (maxValue - b) * adj : b;
+          out[3] = a;
         });
       },
       VIBRANCE: function(adjustment) {
-        return applyPixelTransform((r, g, b, a) => {
-          const adj = adjustment * -1;
+        const adj = adjustment * -1;
+        return applyPixelTransformInPlace((r, g, b, a, out) => {
           const maxValue = Math.max(r, g, b);
-          const avg = r + g + b / 3;
+          const avg = (r + g + b) / 3;
           const amt = Math.abs(maxValue - avg) * 2 / 255 * adj / 100;
-          const nextR = r !== maxValue ? r + (maxValue - r) * amt : r;
-          const nextG = g !== maxValue ? g + (maxValue - g) * amt : g;
-          const nextB = b !== maxValue ? b + (maxValue - b) * amt : b;
-          return [nextR, nextG, nextB, a];
+          out[0] = r !== maxValue ? r + (maxValue - r) * amt : r;
+          out[1] = g !== maxValue ? g + (maxValue - g) * amt : g;
+          out[2] = b !== maxValue ? b + (maxValue - b) * amt : b;
+          out[3] = a;
         });
       },
       HUE: function(adjustment) {
-        return applyPixelTransform((r, g, b, a) => {
-          const hsv = $.Filters._rgbToHSV(r, g, b);
-          let h = hsv.h * 100;
-          h += Math.abs(adjustment);
-          h = h % 100;
-          h /= 100;
-          const rgb = $.Filters._hsvToRGB(h, hsv.s, hsv.v);
-          return [rgb.r, rgb.g, rgb.b, a];
+        const angle = Math.abs(adjustment) / 100 * 2 * Math.PI;
+        const cosA = Math.cos(angle);
+        const sinA = Math.sin(angle);
+        const oneThird = 1 / 3;
+        const sqrt1_3 = Math.sqrt(oneThird);
+        const m00 = cosA + (1 - cosA) * oneThird;
+        const m01 = oneThird * (1 - cosA) - sqrt1_3 * sinA;
+        const m02 = oneThird * (1 - cosA) + sqrt1_3 * sinA;
+        const m10 = oneThird * (1 - cosA) + sqrt1_3 * sinA;
+        const m11 = cosA + (1 - cosA) * oneThird;
+        const m12 = oneThird * (1 - cosA) - sqrt1_3 * sinA;
+        const m20 = oneThird * (1 - cosA) - sqrt1_3 * sinA;
+        const m21 = oneThird * (1 - cosA) + sqrt1_3 * sinA;
+        const m22 = cosA + (1 - cosA) * oneThird;
+        return applyPixelTransformInPlace((r, g, b, a, out) => {
+          out[0] = clampByte(m00 * r + m01 * g + m02 * b);
+          out[1] = clampByte(m10 * r + m11 * g + m12 * b);
+          out[2] = clampByte(m20 * r + m21 * g + m22 * b);
+          out[3] = a;
         });
       },
       BRIGHTNESS: function(adjustment) {
@@ -705,34 +812,41 @@
         for (let i = 0; i < 256; i += 1) {
           precomputedBrightness[i] = i + adjustment;
         }
-        return applyPixelTransform((r, g, b, a) => {
-          return [
-            precomputedBrightness[r],
-            precomputedBrightness[g],
-            precomputedBrightness[b],
-            a
-          ];
+        return applyPixelTransformInPlace((r, g, b, a, out) => {
+          out[0] = precomputedBrightness[r];
+          out[1] = precomputedBrightness[g];
+          out[2] = precomputedBrightness[b];
+          out[3] = a;
         });
       },
       CC_RED: function(adjustment) {
-        return applyPixelTransform((r, g, b, a) => {
-          const adj = adjustment / 100;
-          const nextR = adj > 0 ? r + (255 - r) * adj : r - r * Math.abs(adj);
-          return [nextR, g, b, a];
+        const adj = adjustment / 100;
+        const absAdj = Math.abs(adj);
+        return applyPixelTransformInPlace((r, g, b, a, out) => {
+          out[0] = adj > 0 ? r + (255 - r) * adj : r - r * absAdj;
+          out[1] = g;
+          out[2] = b;
+          out[3] = a;
         });
       },
       CC_GREEN: function(adjustment) {
-        return applyPixelTransform((r, g, b, a) => {
-          const adj = adjustment / 100;
-          const nextG = adj > 0 ? g + (255 - g) * adj : g - g * Math.abs(adj);
-          return [r, nextG, b, a];
+        const adj = adjustment / 100;
+        const absAdj = Math.abs(adj);
+        return applyPixelTransformInPlace((r, g, b, a, out) => {
+          out[0] = r;
+          out[1] = adj > 0 ? g + (255 - g) * adj : g - g * absAdj;
+          out[2] = b;
+          out[3] = a;
         });
       },
       CC_BLUE: function(adjustment) {
-        return applyPixelTransform((r, g, b, a) => {
-          const adj = adjustment / 100;
-          const nextB = adj > 0 ? b + (255 - b) * adj : b - b * Math.abs(adj);
-          return [r, g, nextB, a];
+        const adj = adjustment / 100;
+        const absAdj = Math.abs(adj);
+        return applyPixelTransformInPlace((r, g, b, a, out) => {
+          out[0] = r;
+          out[1] = g;
+          out[2] = adj > 0 ? b + (255 - b) * adj : b - b * absAdj;
+          out[3] = a;
         });
       },
       CONTRAST: function(adjustment) {
@@ -743,13 +857,11 @@
         for (let i = 0; i < 256; i += 1) {
           precomputedContrast[i] = i * adjustment;
         }
-        return applyPixelTransform((r, g, b, a) => {
-          return [
-            precomputedContrast[r],
-            precomputedContrast[g],
-            precomputedContrast[b],
-            a
-          ];
+        return applyPixelTransformInPlace((r, g, b, a, out) => {
+          out[0] = precomputedContrast[r];
+          out[1] = precomputedContrast[g];
+          out[2] = precomputedContrast[b];
+          out[3] = a;
         });
       },
       GAMMA: function(adjustment) {
@@ -760,14 +872,20 @@
         for (let i = 0; i < 256; i += 1) {
           precomputedGamma[i] = Math.pow(i / 255, adjustment) * 255;
         }
-        return applyPixelTransform((r, g, b, a) => {
-          return [precomputedGamma[r], precomputedGamma[g], precomputedGamma[b], a];
+        return applyPixelTransformInPlace((r, g, b, a, out) => {
+          out[0] = precomputedGamma[r];
+          out[1] = precomputedGamma[g];
+          out[2] = precomputedGamma[b];
+          out[3] = a;
         });
       },
       GREYSCALE: function() {
-        return applyPixelTransform((r, g, b) => {
-          const val = 0.3 * r + 0.59 * g + 0.11 * b;
-          return [val, val, val, 255];
+        return applyPixelTransformInPlace((r, g, b, _a, out) => {
+          const val = 77 * r + 150 * g + 29 * b >> 8;
+          out[0] = val;
+          out[1] = val;
+          out[2] = val;
+          out[3] = 255;
         });
       },
       INVERT: function() {
@@ -775,8 +893,11 @@
         for (let i = 0; i < 256; i += 1) {
           precomputedInvert[i] = 255 - i;
         }
-        return applyPixelTransform((r, g, b, a) => {
-          return [precomputedInvert[r], precomputedInvert[g], precomputedInvert[b], a];
+        return applyPixelTransformInPlace((r, g, b, a, out) => {
+          out[0] = precomputedInvert[r];
+          out[1] = precomputedInvert[g];
+          out[2] = precomputedInvert[b];
+          out[3] = a;
         });
       },
       MORPHOLOGICAL_OPERATION: function(kernelSize, comparator) {
@@ -848,10 +969,13 @@
           }
           resampledCmap[i] = cmap[position];
         }
-        return applyPixelTransform((r, g, b) => {
+        return applyPixelTransformInPlace((r, g, b, _a, out) => {
           const v = (r + g + b) / 3 | 0;
           const c = resampledCmap[v];
-          return [c[0], c[1], c[2], 255];
+          out[0] = c[0];
+          out[1] = c[1];
+          out[2] = c[2];
+          out[3] = 255;
         });
       },
       COLORMAP_PRESET: function(preset) {
@@ -917,70 +1041,124 @@
         const rWeight = red === void 0 ? 1 : red;
         const gWeight = green === void 0 ? 1 : green;
         const bWeight = blue === void 0 ? 1 : blue;
-        const applyWeights = (rgb) => {
-          return [
-            clampByte(rgb[0] * rWeight),
-            clampByte(rgb[1] * gWeight),
-            clampByte(rgb[2] * bWeight)
-          ];
+        const applyWeightsInPlace = (c0, c1, c2, out) => {
+          out[0] = clampByte(c0 * rWeight);
+          out[1] = clampByte(c1 * gWeight);
+          out[2] = clampByte(c2 * bWeight);
         };
-        return applyPixelTransform((r, g, b, a) => {
+        return applyPixelTransformInPlace((r, g, b, a, out) => {
           const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
           switch (normalized) {
             case "rg": {
               const v = clampByte(128 + (r - g));
-              const rgb = applyWeights([v, 255 - v, (r + g) / 2]);
-              return [rgb[0], rgb[1], rgb[2], a];
+              applyWeightsInPlace(v, 255 - v, (r + g) / 2, out);
+              out[3] = a;
+              return;
             }
             case "gb": {
               const v = clampByte(128 + (g - b));
-              const rgb = applyWeights([(g + b) / 2, v, 255 - v]);
-              return [rgb[0], rgb[1], rgb[2], a];
+              applyWeightsInPlace((g + b) / 2, v, 255 - v, out);
+              out[3] = a;
+              return;
             }
             case "rb": {
               const v = clampByte(128 + (r - b));
-              const rgb = applyWeights([v, (r + b) / 2, 255 - v]);
-              return [rgb[0], rgb[1], rgb[2], a];
+              applyWeightsInPlace(v, (r + b) / 2, 255 - v, out);
+              out[3] = a;
+              return;
             }
             case "luma": {
               const v = clampByte(luma);
-              const rgb = applyWeights([v, 255 - v, v]);
-              return [rgb[0], rgb[1], rgb[2], a];
+              applyWeightsInPlace(v, 255 - v, v, out);
+              out[3] = a;
+              return;
             }
             case "cmy": {
-              const rgb = applyWeights([255 - r, 255 - g, 255 - b]);
-              return [rgb[0], rgb[1], rgb[2], a];
+              applyWeightsInPlace(255 - r, 255 - g, 255 - b, out);
+              out[3] = a;
+              return;
             }
             case "heat": {
               const v = clampByte(luma);
               const t = v / 255;
-              const rgb = applyWeights([
+              applyWeightsInPlace(
                 clampByte(255 * Math.min(1, t * 3)),
                 clampByte(255 * Math.min(1, Math.max(0, (t - 0.33) * 3))),
-                clampByte(255 * Math.min(1, Math.max(0, (t - 0.66) * 3)))
-              ]);
-              return [rgb[0], rgb[1], rgb[2], a];
+                clampByte(255 * Math.min(1, Math.max(0, (t - 0.66) * 3))),
+                out
+              );
+              out[3] = a;
+              return;
             }
             case "pca1": {
               const v = clampByte(0.6 * r + 0.3 * g + 0.1 * b);
-              const rgb = applyWeights([v, 255 - v, v]);
-              return [rgb[0], rgb[1], rgb[2], a];
+              applyWeightsInPlace(v, 255 - v, v, out);
+              out[3] = a;
+              return;
             }
             case "pca2": {
               const v = clampByte(0.5 * r - 0.2 * g - 0.3 * b + 128);
-              const rgb = applyWeights([v, 255 - v, 255 - v]);
-              return [rgb[0], rgb[1], rgb[2], a];
+              applyWeightsInPlace(v, 255 - v, 255 - v, out);
+              out[3] = a;
+              return;
             }
             case "pca3": {
               const v = clampByte(0.2 * r + 0.6 * g - 0.8 * b + 128);
-              const rgb = applyWeights([255 - v, v, 255 - v]);
-              return [rgb[0], rgb[1], rgb[2], a];
+              applyWeightsInPlace(255 - v, v, 255 - v, out);
+              out[3] = a;
+              return;
             }
             default: {
-              const rgb = applyWeights([r, g, b]);
-              return [rgb[0], rgb[1], rgb[2], a];
+              applyWeightsInPlace(r, g, b, out);
+              out[3] = a;
             }
           }
+        });
+      },
+      COLOR_REPLACE: function(source, target, tolerance, blend, preserveLum) {
+        const src = hexToRgb(source);
+        const dst = hexToRgb(target);
+        if (!src || !dst) {
+          return function(_, callback) {
+            callback();
+          };
+        }
+        const tol = Math.max(0, Math.min(255, tolerance === void 0 ? 0 : tolerance));
+        const strength = Math.max(0, Math.min(1, blend === void 0 ? 1 : blend));
+        const targetHsv = $.Filters._rgbToHSV(dst[0], dst[1], dst[2]);
+        return applyPixelTransformInPlace((r, g, b, a, out) => {
+          const dr = r - src[0];
+          const dg = g - src[1];
+          const db = b - src[2];
+          const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+          let weight = 0;
+          if (tol <= 0) {
+            weight = dist === 0 ? 1 : 0;
+          } else {
+            weight = 1 - Math.min(1, dist / tol);
+          }
+          weight *= strength;
+          if (weight <= 0) {
+            out[0] = r;
+            out[1] = g;
+            out[2] = b;
+            out[3] = a;
+            return;
+          }
+          let tr = dst[0];
+          let tg = dst[1];
+          let tb = dst[2];
+          if (preserveLum) {
+            const luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+            const rgb = $.Filters._hsvToRGB(targetHsv.h, targetHsv.s, luma);
+            tr = rgb.r;
+            tg = rgb.g;
+            tb = rgb.b;
+          }
+          out[0] = clampByte(r + (tr - r) * weight);
+          out[1] = clampByte(g + (tg - g) * weight);
+          out[2] = clampByte(b + (tb - b) * weight);
+          out[3] = a;
         });
       },
       PCA_COLOR: function(mode) {
@@ -1077,6 +1255,8 @@
   })();
 
   // src/viewer-element.ts
+  var ZOOM_IN_FACTOR = 1.6;
+  var ZOOM_OUT_FACTOR = 1 / ZOOM_IN_FACTOR;
   var OsdViewer = class extends HTMLElement {
     constructor() {
       super();
@@ -1148,6 +1328,7 @@
       if (!this.viewer) {
         const options = {
           element: this.container,
+          animationTime: 0.8,
           showNavigationControl: false,
           preserveViewport: true,
           visibilityRatio: 0,
@@ -1226,25 +1407,30 @@
       this.maybeLoadMore();
     }
     handleViewportChange() {
-      if (this.isClamping) {
-        return;
-      }
-      this.maybeLoadMore();
-      this.maybeEmitPageChange();
-      this.maybeEmitZoomChange();
-      this.clampTop();
-      this.clampBottom();
-    }
-    maybeLoadMore() {
       var _a;
-      if (this.tileSources.length === 0) {
+      if (this.isClamping) {
         return;
       }
       const viewport = (_a = this.viewer) == null ? void 0 : _a.viewport;
       if (!viewport) {
         return;
       }
-      const bounds = viewport.getBounds(true);
+      this.maybeLoadMore(viewport);
+      this.maybeEmitPageChange(viewport);
+      this.maybeEmitZoomChange(viewport);
+      this.clampTop(viewport);
+      this.clampBottom(viewport);
+    }
+    maybeLoadMore(viewport) {
+      var _a;
+      if (this.tileSources.length === 0) {
+        return;
+      }
+      const vp = viewport != null ? viewport : (_a = this.viewer) == null ? void 0 : _a.viewport;
+      if (!vp) {
+        return;
+      }
+      const bounds = vp.getBounds(true);
       const buffer = bounds.height * 1.5;
       const viewTop = Math.max(0, bounds.y - buffer);
       const viewBottom = bounds.y + bounds.height + buffer;
@@ -1336,63 +1522,72 @@
       if (!Array.isArray(aspects)) {
         return;
       }
-      this.pageAspects = aspects.filter((value) => typeof value === "number" && value > 0);
+      this.pageAspects = aspects.filter((value) => value > 0);
       this.buildOffsets();
       this.updateLoadedItemPositions();
       this.ensureScrollPlane();
       this.maybeLoadMore();
     }
     buildOffsets() {
-      const gap = 0.03;
       const count = this.tileSources.length > 0 ? this.tileSources.length : this.pageAspects.length;
       this.pageOffsets = new Array(count);
       this.pageHeights = new Array(count);
       this.pageRowHeights = new Array(count);
       this.pageXOffsets = new Array(count);
-      const columns = this.isSpreadMode() ? 2 : 1;
+      if (this.isSpreadMode()) {
+        this.buildSpreadOffsets(count);
+      } else {
+        this.buildSingleOffsets(count);
+      }
+    }
+    buildSingleOffsets(count) {
+      const gap = 0.03;
+      let current = 0;
+      let fallback = this.pageAspects[0] || 1;
+      for (let index = 0; index < count; index += 1) {
+        const height = this.pageAspects[index] || fallback;
+        fallback = height;
+        this.pageOffsets[index] = current;
+        this.pageHeights[index] = height;
+        this.pageRowHeights[index] = height;
+        this.pageXOffsets[index] = 0;
+        current += height + gap;
+      }
+    }
+    buildSpreadOffsets(count) {
+      const gap = 0.03;
+      const isRtl = this.viewingDirection === "rtl";
       let current = 0;
       let index = 0;
       let fallback = this.pageAspects[0] || 1;
+      if (this.layoutMode === "spread-shift" && count > 0) {
+        const height = this.pageAspects[0] || fallback;
+        fallback = height;
+        this.pageOffsets[0] = current;
+        this.pageHeights[0] = height;
+        this.pageRowHeights[0] = height;
+        this.pageXOffsets[0] = isRtl ? 0 : 1;
+        current += height + gap;
+        index = 1;
+      }
       while (index < count) {
-        if (columns == 1) {
-          const height = this.pageAspects[index] || fallback;
-          fallback = height;
-          this.pageOffsets[index] = current;
-          this.pageHeights[index] = height;
-          this.pageRowHeights[index] = height;
-          this.pageXOffsets[index] = 0;
-          current += height + gap;
-          index += 1;
-        } else {
-          if (this.layoutMode === "spread-shift" && index == 0) {
-            const height = this.pageAspects[index] || fallback;
-            fallback = height;
-            this.pageOffsets[index] = current;
-            this.pageHeights[index] = height;
-            this.pageRowHeights[index] = height;
-            this.pageXOffsets[index] = this.viewingDirection === "rtl" ? 0 : 1;
-            current += height + gap;
-            index += 1;
-          } else {
-            const leftHeight = this.pageAspects[index] || fallback;
-            const rightIndex = index + 1;
-            const rightHeight = rightIndex < count ? this.pageAspects[rightIndex] || leftHeight : leftHeight;
-            fallback = rightHeight;
-            const rowHeight = Math.max(leftHeight, rightHeight);
-            this.pageOffsets[index] = current;
-            this.pageHeights[index] = leftHeight;
-            this.pageRowHeights[index] = rowHeight;
-            this.pageXOffsets[index] = this.viewingDirection === "rtl" ? 1 : 0;
-            if (rightIndex < count) {
-              this.pageOffsets[rightIndex] = current;
-              this.pageHeights[rightIndex] = rightHeight;
-              this.pageRowHeights[rightIndex] = rowHeight;
-              this.pageXOffsets[rightIndex] = this.viewingDirection === "rtl" ? 0 : 1;
-            }
-            current += rowHeight + gap;
-            index += 2;
-          }
+        const leftHeight = this.pageAspects[index] || fallback;
+        const rightIndex = index + 1;
+        const rightHeight = rightIndex < count ? this.pageAspects[rightIndex] || leftHeight : leftHeight;
+        fallback = rightHeight;
+        const rowHeight = Math.max(leftHeight, rightHeight);
+        this.pageOffsets[index] = current;
+        this.pageHeights[index] = leftHeight;
+        this.pageRowHeights[index] = rowHeight;
+        this.pageXOffsets[index] = isRtl ? 1 : 0;
+        if (rightIndex < count) {
+          this.pageOffsets[rightIndex] = current;
+          this.pageHeights[rightIndex] = rightHeight;
+          this.pageRowHeights[rightIndex] = rowHeight;
+          this.pageXOffsets[rightIndex] = isRtl ? 0 : 1;
         }
+        current += rowHeight + gap;
+        index += 2;
       }
     }
     updateLoadedItemPositions() {
@@ -1403,9 +1598,6 @@
         const yOffset = this.pageOffsets[index];
         const height = this.pageHeights[index];
         const xOffset = this.pageXOffsets[index];
-        if (typeof yOffset !== "number" || typeof height !== "number" || typeof xOffset !== "number") {
-          return;
-        }
         item.setPosition(new OpenSeadragon.Point(xOffset, yOffset), true);
         item.setWidth(1, true);
         item.setHeight(height, true);
@@ -1526,7 +1718,7 @@
       if (!viewport) {
         return;
       }
-      const zoomBy = event.shiftKey ? 0.7 : 1.3;
+      const zoomBy = event.shiftKey ? ZOOM_OUT_FACTOR : ZOOM_IN_FACTOR;
       const webPoint = new OpenSeadragon.Point(event.clientX, event.clientY);
       const viewportPoint = viewport.pointFromPixel(webPoint);
       const nextZoom = viewport.getZoom() * zoomBy;
@@ -1602,26 +1794,26 @@
       viewport.panTo(new OpenSeadragon.Point(targetX, center.y), true);
       viewport.applyConstraints();
     }
-    clampTop() {
+    clampTop(viewport) {
       var _a;
-      const viewport = (_a = this.viewer) == null ? void 0 : _a.viewport;
-      if (!viewport) {
+      const vp = viewport != null ? viewport : (_a = this.viewer) == null ? void 0 : _a.viewport;
+      if (!vp) {
         return;
       }
-      const bounds = viewport.getBounds(true);
+      const bounds = vp.getBounds(true);
       if (bounds.y >= 0) {
         return;
       }
       const clampedCenterY = bounds.height / 2;
       this.isClamping = true;
-      viewport.panTo(new OpenSeadragon.Point(this.getCenterX(), clampedCenterY), true);
-      viewport.applyConstraints();
+      vp.panTo(new OpenSeadragon.Point(this.getCenterX(), clampedCenterY), true);
+      vp.applyConstraints();
       this.isClamping = false;
     }
-    clampBottom() {
+    clampBottom(viewport) {
       var _a, _b;
-      const viewport = (_a = this.viewer) == null ? void 0 : _a.viewport;
-      if (!viewport) {
+      const vp = viewport != null ? viewport : (_a = this.viewer) == null ? void 0 : _a.viewport;
+      if (!vp) {
         return;
       }
       if (this.pageOffsets.length === 0) {
@@ -1629,7 +1821,7 @@
       }
       const lastIndex = this.pageOffsets.length - 1;
       const totalHeight = this.pageOffsets[lastIndex] + (this.pageRowHeights[lastIndex] || 1);
-      const bounds = viewport.getBounds(true);
+      const bounds = vp.getBounds(true);
       const containerHeight = ((_b = this.container) == null ? void 0 : _b.getBoundingClientRect().height) || 1;
       const paddingViewport = 20 / containerHeight * bounds.height;
       const maxBottom = totalHeight + paddingViewport;
@@ -1639,11 +1831,11 @@
       }
       const clampedCenterY = maxBottom - bounds.height / 2;
       this.isClamping = true;
-      viewport.panTo(new OpenSeadragon.Point(this.getCenterX(), clampedCenterY), true);
-      viewport.applyConstraints();
+      vp.panTo(new OpenSeadragon.Point(this.getCenterX(), clampedCenterY), true);
+      vp.applyConstraints();
       this.isClamping = false;
     }
-    maybeEmitPageChange() {
+    maybeEmitPageChange(viewport) {
       var _a;
       if (this.suppressPageChange) {
         return;
@@ -1651,11 +1843,11 @@
       if (this.pageOffsets.length == 0) {
         return;
       }
-      const viewport = (_a = this.viewer) == null ? void 0 : _a.viewport;
-      if (!viewport) {
+      const vp = viewport != null ? viewport : (_a = this.viewer) == null ? void 0 : _a.viewport;
+      if (!vp) {
         return;
       }
-      const center = viewport.getCenter(true);
+      const center = vp.getCenter(true);
       const index = this.findIndexForOffset(center.y);
       if (this.lastReportedIndex == index) {
         return;
@@ -1677,16 +1869,16 @@
       this.suppressPageChange = false;
       this.emitCustomEvent("diva-page-change", { index });
     }
-    maybeEmitZoomChange() {
+    maybeEmitZoomChange(viewport) {
       var _a;
       if (this.suppressZoomChange) {
         return;
       }
-      const viewport = (_a = this.viewer) == null ? void 0 : _a.viewport;
-      if (!viewport) {
+      const vp = viewport != null ? viewport : (_a = this.viewer) == null ? void 0 : _a.viewport;
+      if (!vp) {
         return;
       }
-      const zoom = viewport.getZoom(true);
+      const zoom = vp.getZoom(true);
       if (this.lastReportedZoom !== null && Math.abs(this.lastReportedZoom - zoom) < 1e-4) {
         return;
       }
@@ -2823,9 +3015,9 @@
     return _Platform_initialize(
       flagDecoder,
       args,
-      impl.fT,
-      impl.gT,
-      impl.gK,
+      impl.f5,
+      impl.g5,
+      impl.gY,
       function() {
         return function() {
         };
@@ -3311,9 +3503,9 @@
   });
   var _VirtualDom_mapEventRecord = F2(function(func, record) {
     return {
-      ax: func(record.ax),
-      cU: record.cU,
-      cN: record.cN
+      aA: func(record.aA),
+      dL: record.dL,
+      dC: record.dC
     };
   });
   var _VirtualDom_elmExplorationsTestBackwardsCompatibility = typeof _Test_runThunk === "function";
@@ -3580,9 +3772,9 @@
       }
       var tag = $elm$virtual_dom$VirtualDom$toHandlerInt(handler);
       var value = result.a;
-      var message = !tag ? value : tag < 3 ? value.a : value.ax;
-      var stopPropagation = tag == 1 ? value.b : tag == 3 && value.cU;
-      var currentEventNode = (stopPropagation && event.stopPropagation(), (tag == 2 ? value.b : tag == 3 && value.cN) && event.preventDefault(), eventNode);
+      var message = !tag ? value : tag < 3 ? value.a : value.aA;
+      var stopPropagation = tag == 1 ? value.b : tag == 3 && value.dL;
+      var currentEventNode = (stopPropagation && event.stopPropagation(), (tag == 2 ? value.b : tag == 3 && value.dC) && event.preventDefault(), eventNode);
       currentEventNode(message, stopPropagation);
     }
     callback.p = initialHandler;
@@ -4154,11 +4346,11 @@
     return _Platform_initialize(
       flagDecoder,
       args,
-      impl.fT,
-      impl.gT,
-      impl.gK,
+      impl.f5,
+      impl.g5,
+      impl.gY,
       function(sendToApp, initialModel) {
-        var view = impl.gX;
+        var view = impl.g9;
         var domNode = args["node"];
         var currNode = _VirtualDom_virtualize(domNode);
         return _Browser_makeAnimator(initialModel, function(model) {
@@ -4175,12 +4367,12 @@
     return _Platform_initialize(
       flagDecoder,
       args,
-      impl.fT,
-      impl.gT,
-      impl.gK,
+      impl.f5,
+      impl.g5,
+      impl.gY,
       function(sendToApp, initialModel) {
-        var divertHrefToApp = impl.cQ && impl.cQ(sendToApp);
-        var view = impl.gX;
+        var divertHrefToApp = impl.dH && impl.dH(sendToApp);
+        var view = impl.g9;
         var title = _VirtualDom_doc.title;
         var bodyNode = _VirtualDom_doc.body;
         _VirtualDom_divertHrefToApp = divertHrefToApp;
@@ -4189,12 +4381,12 @@
         return _Browser_makeAnimator(initialModel, function(model) {
           _VirtualDom_divertHrefToApp = divertHrefToApp;
           var doc = view(model);
-          var nextNode = _VirtualDom_node("body")(_List_Nil)(doc.c9);
+          var nextNode = _VirtualDom_node("body")(_List_Nil)(doc.d0);
           var patches = _VirtualDom_diff(currNode, nextNode);
           bodyNode = _VirtualDom_applyPatches(bodyNode, currNode, patches, sendToApp);
           currNode = nextNode;
           _VirtualDom_divertHrefToApp = 0;
-          title !== doc.gR && (_VirtualDom_doc.title = title = doc.gR);
+          title !== doc.g3 && (_VirtualDom_doc.title = title = doc.g3);
         });
       }
     );
@@ -4328,8 +4520,8 @@
     var body = _Browser_doc.body;
     var elem = _Browser_doc.documentElement;
     return {
-      cq: Math.max(body.scrollWidth, body.offsetWidth, elem.scrollWidth, elem.offsetWidth, elem.clientWidth),
-      bW: Math.max(body.scrollHeight, body.offsetHeight, elem.scrollHeight, elem.offsetHeight, elem.clientHeight)
+      cW: Math.max(body.scrollWidth, body.offsetWidth, elem.scrollWidth, elem.offsetWidth, elem.clientWidth),
+      cc: Math.max(body.scrollHeight, body.offsetHeight, elem.scrollHeight, elem.offsetHeight, elem.clientHeight)
     };
   }
   var _Browser_setViewport = F2(function(x, y) {
@@ -4341,15 +4533,15 @@
   function _Browser_getViewportOf(id) {
     return _Browser_withNode(id, function(node) {
       return {
-        eP: {
-          cq: node.scrollWidth,
-          bW: node.scrollHeight
+        e7: {
+          cW: node.scrollWidth,
+          cc: node.scrollHeight
         },
-        gY: {
-          cr: node.scrollLeft,
-          cs: node.scrollTop,
-          cq: node.clientWidth,
-          bW: node.clientHeight
+        ha: {
+          cX: node.scrollLeft,
+          cY: node.scrollTop,
+          cW: node.clientWidth,
+          cc: node.clientHeight
         }
       };
     });
@@ -4367,18 +4559,18 @@
       var x = _Browser_window.pageXOffset;
       var y = _Browser_window.pageYOffset;
       return {
-        eP: _Browser_getScene(),
-        gY: {
-          cr: x,
-          cs: y,
-          cq: _Browser_doc.documentElement.clientWidth,
-          bW: _Browser_doc.documentElement.clientHeight
+        e7: _Browser_getScene(),
+        ha: {
+          cX: x,
+          cY: y,
+          cW: _Browser_doc.documentElement.clientWidth,
+          cc: _Browser_doc.documentElement.clientHeight
         },
-        dD: {
-          cr: x + rect.left,
-          cs: y + rect.top,
-          cq: rect.width,
-          bW: rect.height
+        ef: {
+          cX: x + rect.left,
+          cY: y + rect.top,
+          cW: rect.width,
+          cc: rect.height
         }
       };
     });
@@ -4387,7 +4579,7 @@
   var _Http_toTask = F3(function(router, toTask, request) {
     return _Scheduler_binding(function(callback) {
       function done(response) {
-        callback(toTask(request.fH.a(response)));
+        callback(toTask(request.fV.a(response)));
       }
       var xhr = new XMLHttpRequest();
       xhr.addEventListener("error", function() {
@@ -4397,17 +4589,17 @@
         done($elm$http$Http$Timeout_);
       });
       xhr.addEventListener("load", function() {
-        done(_Http_toResponse(request.fH.b, xhr));
+        done(_Http_toResponse(request.fV.b, xhr));
       });
-      $elm$core$Maybe$isJust(request.gS) && _Http_track(router, xhr, request.gS.a);
+      $elm$core$Maybe$isJust(request.g4) && _Http_track(router, xhr, request.g4.a);
       try {
-        xhr.open(request.ea, request.fd, true);
+        xhr.open(request.eJ, request.ft, true);
       } catch (e) {
-        return done($elm$http$Http$BadUrl_(request.fd));
+        return done($elm$http$Http$BadUrl_(request.ft));
       }
       _Http_configureRequest(xhr, request);
-      request.c9.a && xhr.setRequestHeader("Content-Type", request.c9.a);
-      xhr.send(request.c9.b);
+      request.d0.a && xhr.setRequestHeader("Content-Type", request.d0.a);
+      xhr.send(request.d0.b);
       return function() {
         xhr.c = true;
         xhr.abort();
@@ -4415,12 +4607,12 @@
     });
   });
   function _Http_configureRequest(xhr, request) {
-    for (var headers = request.dU; headers.b; headers = headers.b) {
+    for (var headers = request.es; headers.b; headers = headers.b) {
       xhr.setRequestHeader(headers.a.a, headers.a.b);
     }
-    xhr.timeout = request.e6.a || 0;
-    xhr.responseType = request.fH.d;
-    xhr.withCredentials = request.fn;
+    xhr.timeout = request.fo.a || 0;
+    xhr.responseType = request.fV.d;
+    xhr.withCredentials = request.fB;
   }
   function _Http_toResponse(toBody, xhr) {
     return A2(
@@ -4431,10 +4623,10 @@
   }
   function _Http_toMetadata(xhr) {
     return {
-      fd: xhr.responseURL,
-      gI: xhr.status,
-      gJ: xhr.statusText,
-      dU: _Http_parseHeaders(xhr.getAllResponseHeaders())
+      ft: xhr.responseURL,
+      gW: xhr.status,
+      gX: xhr.statusText,
+      es: _Http_parseHeaders(xhr.getAllResponseHeaders())
     };
   }
   function _Http_parseHeaders(rawHeaders) {
@@ -4489,8 +4681,8 @@
         return;
       }
       _Scheduler_rawSpawn(A2($elm$core$Platform$sendToSelf, router, _Utils_Tuple2(tracker, $elm$http$Http$Sending({
-        gC: event.loaded,
-        ch: event.total
+        gQ: event.loaded,
+        cK: event.total
       }))));
     });
     xhr.addEventListener("progress", function(event) {
@@ -4498,8 +4690,8 @@
         return;
       }
       _Scheduler_rawSpawn(A2($elm$core$Platform$sendToSelf, router, _Utils_Tuple2(tracker, $elm$http$Http$Receiving({
-        gq: event.loaded,
-        ch: event.lengthComputable ? $elm$core$Maybe$Just(event.total) : $elm$core$Maybe$Nothing
+        gE: event.loaded,
+        cK: event.lengthComputable ? $elm$core$Maybe$Just(event.total) : $elm$core$Maybe$Nothing
       }))));
     });
   }
@@ -4997,27 +5189,27 @@
   );
   var $elm$core$Array$builderToArray = F2(
     function(reverseNodeList, builder) {
-      if (!builder.v) {
+      if (!builder.y) {
         return A4(
           $elm$core$Array$Array_elm_builtin,
-          $elm$core$Elm$JsArray$length(builder.x),
+          $elm$core$Elm$JsArray$length(builder.A),
           $elm$core$Array$shiftStep,
           $elm$core$Elm$JsArray$empty,
-          builder.x
+          builder.A
         );
       } else {
-        var treeLen = builder.v * $elm$core$Array$branchFactor;
+        var treeLen = builder.y * $elm$core$Array$branchFactor;
         var depth = $elm$core$Basics$floor(
           A2($elm$core$Basics$logBase, $elm$core$Array$branchFactor, treeLen - 1)
         );
-        var correctNodeList = reverseNodeList ? $elm$core$List$reverse(builder.y) : builder.y;
-        var tree = A2($elm$core$Array$treeFromBuilder, correctNodeList, builder.v);
+        var correctNodeList = reverseNodeList ? $elm$core$List$reverse(builder.C) : builder.C;
+        var tree = A2($elm$core$Array$treeFromBuilder, correctNodeList, builder.y);
         return A4(
           $elm$core$Array$Array_elm_builtin,
-          $elm$core$Elm$JsArray$length(builder.x) + treeLen,
+          $elm$core$Elm$JsArray$length(builder.A) + treeLen,
           A2($elm$core$Basics$max, 5, depth * $elm$core$Array$shiftStep),
           tree,
-          builder.x
+          builder.A
         );
       }
     }
@@ -5030,7 +5222,7 @@
             return A2(
               $elm$core$Array$builderToArray,
               false,
-              { y: nodeList, v: len / $elm$core$Array$branchFactor | 0, x: tail }
+              { C: nodeList, y: len / $elm$core$Array$branchFactor | 0, A: tail }
             );
           } else {
             var leaf = $elm$core$Array$Leaf(
@@ -5096,7 +5288,7 @@
   var $elm$browser$Browser$Dom$NotFound = $elm$core$Basics$identity;
   var $elm$url$Url$Url = F6(
     function(protocol, host, port_, path, query, fragment) {
-      return { fN: fragment, Z: host, gi: path, gl: port_, gn: protocol, gp: query };
+      return { f$: fragment, ad: host, gw: path, gz: port_, gB: protocol, gD: query };
     }
   );
   var $elm$core$String$contains = _String_contains;
@@ -6126,7 +6318,7 @@
   };
   var $elm$http$Http$State = F2(
     function(reqs, subs) {
-      return { eH: reqs, e_: subs };
+      return { e2: reqs, fi: subs };
     }
   );
   var $elm$http$Http$init = $elm$core$Task$succeed(
@@ -6172,7 +6364,7 @@
               return A2(
                 $elm$core$Task$andThen,
                 function(pid2) {
-                  var _v4 = req.gS;
+                  var _v4 = req.g4;
                   if (_v4.$ === 1) {
                     return A3($elm$http$Http$updateReqs, router, otherCmds, reqs);
                   } else {
@@ -6208,7 +6400,7 @@
             A2($elm$http$Http$State, reqs, subs)
           );
         },
-        A3($elm$http$Http$updateReqs, router, cmds, state.eH)
+        A3($elm$http$Http$updateReqs, router, cmds, state.e2)
       );
     }
   );
@@ -6259,7 +6451,7 @@
           A2(
             $elm$core$List$filterMap,
             A3($elm$http$Http$maybeSend, router, tracker, progress),
-            state.e_
+            state.fi
           )
         )
       );
@@ -6277,14 +6469,14 @@
         var r = cmd.a;
         return $elm$http$Http$Request(
           {
-            fn: r.fn,
-            c9: r.c9,
-            fH: A2(_Http_mapExpect, func, r.fH),
-            dU: r.dU,
-            ea: r.ea,
-            e6: r.e6,
-            gS: r.gS,
-            fd: r.fd
+            fB: r.fB,
+            d0: r.d0,
+            fV: A2(_Http_mapExpect, func, r.fV),
+            es: r.es,
+            eJ: r.eJ,
+            fo: r.fo,
+            g4: r.g4,
+            ft: r.ft
           }
         );
       }
@@ -6312,7 +6504,7 @@
   var $elm$http$Http$request = function(r) {
     return $elm$http$Http$command(
       $elm$http$Http$Request(
-        { fn: false, c9: r.c9, fH: r.fH, dU: r.dU, ea: r.ea, e6: r.e6, gS: r.gS, fd: r.fd }
+        { fB: false, d0: r.d0, fV: r.fV, es: r.es, eJ: r.eJ, fo: r.fo, g4: r.g4, ft: r.ft }
       )
     );
   };
@@ -6320,17 +6512,17 @@
     function(acceptHeaders, expect, url) {
       return $elm$http$Http$request(
         {
-          c9: $elm$http$Http$emptyBody,
-          fH: expect,
-          dU: A2(
+          d0: $elm$http$Http$emptyBody,
+          fV: expect,
+          es: A2(
             $elm$core$List$map,
             $elm$http$Http$header("Accept"),
             acceptHeaders
           ),
-          ea: "GET",
-          e6: $elm$core$Maybe$Nothing,
-          gS: $elm$core$Maybe$Nothing,
-          fd: url
+          eJ: "GET",
+          fo: $elm$core$Maybe$Nothing,
+          g4: $elm$core$Maybe$Nothing,
+          ft: url
         }
       );
     }
@@ -6397,7 +6589,7 @@
   var $elm$json$Json$Decode$fail = _Json_fail;
   var $author$project$IIIF$Manifest$Collection = F4(
     function(id, label, summary, items) {
-      return { fQ: id, d5: items, fW: label, e$: summary };
+      return { f2: id, eE: items, f8: label, fj: summary };
     }
   );
   var $author$project$IIIF$Manifest$CollectionItem = function(a) {
@@ -6480,7 +6672,7 @@
                       return function(provider) {
                         return function(thumbnail) {
                           return function(requiredStatement) {
-                            return { dg: canvases, bX: homepage, fQ: id, fW: label, b$: logo, cI: metadata, ex: provider, eE: ranges, eJ: requiredStatement, e$: summary, gP: thumbnail, fg: viewingDirection, fh: viewingLayout };
+                            return { d5: canvases, cd: homepage, f2: id, f8: label, ci: logo, ds: metadata, eZ: provider, e$: ranges, e4: requiredStatement, fj: summary, g1: thumbnail, fu: viewingDirection, fv: viewingLayout };
                           };
                         };
                       };
@@ -6510,7 +6702,7 @@
   };
   var $author$project$IIIF$Manifest$HomePage = F4(
     function(id, label, format, type_) {
-      return { cD: format, fQ: id, fW: label, bb: type_ };
+      return { dj: format, f2: id, f8: label, be: type_ };
     }
   );
   var $author$project$IIIF$Manifest$OtherFormat = function(a) {
@@ -6733,7 +6925,7 @@
   );
   var $author$project$IIIF$Manifest$IIIFImage = F4(
     function(id, label, imageType, service) {
-      return { fQ: id, dY: imageType, fW: label, gD: service };
+      return { f2: id, ev: imageType, f8: label, gR: service };
     }
   );
   var $elm$core$Maybe$andThen = F2(
@@ -6749,7 +6941,7 @@
   var $elm$core$String$endsWith = _String_endsWith;
   var $author$project$IIIF$Image$ImageRequestParameters = F7(
     function(host, prefix, region, size, rotation, quality, format) {
-      return { cD: format, Z: host, am: prefix, cP: quality, b9: region, eL: rotation, ch: size };
+      return { dj: format, ad: host, ap: prefix, dF: quality, cA: region, cD: rotation, cK: size };
     }
   );
   var $author$project$IIIF$Image$ImageUri = function(a) {
@@ -6839,7 +7031,7 @@
       var h = _v3.a;
       return $elm$core$Maybe$Just(
         $author$project$IIIF$Image$PctSizeRegion(
-          { bV: h, cp: w, cr: x, cs: y }
+          { cb: h, cV: w, cX: x, cY: y }
         )
       );
     } else {
@@ -6865,7 +7057,7 @@
       var h = _v3.a;
       return $elm$core$Maybe$Just(
         $author$project$IIIF$Image$SizeRegion(
-          { bV: h, cp: w, cr: x, cs: y }
+          { cb: h, cV: w, cX: x, cY: y }
         )
       );
     } else {
@@ -7189,7 +7381,7 @@
       );
       return $elm$core$Maybe$Just(
         $author$project$IIIF$Image$InfoUri(
-          { Z: host, am: identifier }
+          { ad: host, ap: identifier }
         )
       );
     }
@@ -7255,12 +7447,12 @@
     );
   })();
   var $author$project$IIIF$Image$parseIiifImageUrl = function(_v0) {
-    var protocol = _v0.gn;
-    var host = _v0.Z;
-    var port_ = _v0.gl;
-    var path = _v0.gi;
-    var query = _v0.gp;
-    var fragment = _v0.fN;
+    var protocol = _v0.gB;
+    var host = _v0.ad;
+    var port_ = _v0.gz;
+    var path = _v0.gw;
+    var query = _v0.gD;
+    var fragment = _v0.f$;
     var splitPath = A2($elm$core$String$split, "/", path);
     var protocolStr = (function() {
       if (!protocol) {
@@ -7311,7 +7503,7 @@
     } else {
       var params = inp.a;
       return $author$project$IIIF$Image$InfoUri(
-        { Z: params.Z, am: params.am }
+        { ad: params.ad, ap: params.ap }
       );
     }
   };
@@ -7569,7 +7761,7 @@
   };
   var $author$project$IIIF$Language$LabelValue = F2(
     function(label, value) {
-      return { fW: label, gW: value };
+      return { f8: label, g8: value };
     }
   );
   var $author$project$IIIF$Language$v2LabelValueDecoder = A3(
@@ -7585,7 +7777,7 @@
   );
   var $author$project$IIIF$Manifest$IIIFRange = F4(
     function(id, label, items, metadata) {
-      return { fQ: id, d5: items, fW: label, cI: metadata };
+      return { f2: id, eE: items, f8: label, ds: metadata };
     }
   );
   var $author$project$IIIF$Manifest$RangeCanvas = function(a) {
@@ -7694,7 +7886,7 @@
           $elm$json$Json$Decode$map,
           function(value) {
             return {
-              fW: _List_fromArray(
+              f8: _List_fromArray(
                 [
                   A2(
                     $author$project$IIIF$Language$LanguageValues,
@@ -7705,7 +7897,7 @@
                   )
                 ]
               ),
-              gW: _List_fromArray(
+              g8: _List_fromArray(
                 [
                   A2(
                     $author$project$IIIF$Language$LanguageValues,
@@ -7728,7 +7920,7 @@
   var $elm$json$Json$Decode$index = _Json_decodeIndex;
   var $author$project$IIIF$Manifest$IIIFCanvas = F5(
     function(id, label, width, height, images) {
-      return { bW: height, fQ: id, dZ: images, fW: label, cq: width };
+      return { cc: height, f2: id, ew: images, f8: label, cW: width };
     }
   );
   var $elm$json$Json$Decode$int = _Json_decodeInt;
@@ -8424,7 +8616,7 @@
   );
   var $author$project$IIIF$Manifest$IIIFProvider = F4(
     function(id, label, homepage, logo) {
-      return { bX: homepage, fQ: id, fW: label, b$: logo };
+      return { cd: homepage, f2: id, f8: label, ci: logo };
     }
   );
   var $author$project$IIIF$Decoders$V3PresentationDecoders$v3ProviderDecoder = A4(
@@ -8674,16 +8866,16 @@
       );
     }
   );
-  var $author$project$Filters$resetFilters = { cZ: false, c_: 10, c$: 15, dc: 0, dd: false, dh: 0, di: false, dj: 0, dk: false, dl: 0, dm: false, dp: 128, dq: false, dr: "gray", ds: 1, dt: false, du: false, dv: "sharpen", dK: false, dO: 1, dP: false, dT: false, dW: 0, dX: false, d3: false, ed: false, ee: 3, ef: "erode", el: false, em: 1, ep: false, eq: "pca-rgb", ey: 1, ez: false, eA: 1, eB: "rg", eC: 1, eL: 0, eN: 0, eO: false, e2: 128, e3: false, fb: 1, fc: false, fe: 0, ff: false };
+  var $author$project$Filters$resetFilters = { c_: false, bR: 10, bS: 15, bW: 0, c4: false, bX: 0, c5: false, bY: 0, c6: false, bZ: 0, c7: false, b_: 1, c9: false, da: false, b$: "#ffffff", b0: "#ffffff", b1: 24, b2: 128, db: false, b3: "gray", b4: 1, dd: false, de: false, b5: "sharpen", di: false, ca: 1, dl: false, dm: false, ce: 0, dn: false, $7: false, dt: false, cl: 3, cm: "erode", dw: false, cn: 1, dB: false, cv: "pca-rgb", cw: 1, dE: false, cx: 1, cy: "rg", cz: 1, cD: 0, cH: 0, dG: false, cP: 128, dP: false, cS: 1, dQ: false, cU: 0, dR: false };
   var $author$project$Main$init = function(flags) {
-    var sidebarState = flags.cR ? 1 : 0;
-    var manifestUrl = flags.cL;
+    var sidebarState = flags.dI ? 1 : 0;
+    var manifestUrl = flags.dx;
     return _Utils_Tuple2(
-      { aC: flags.aC, df: $elm$core$Dict$empty, bl: $elm$core$Maybe$Nothing, bm: true, cz: 400, bp: $elm$core$Set$empty, dJ: $author$project$Filters$resetFilters, bU: false, au: false, cH: false, fZ: manifestUrl, b6: false, al: 0, b7: false, b8: _List_Nil, by: $elm$core$Maybe$Nothing, eD: $elm$core$Dict$empty, L: $author$project$Model$ResourceNotRequested, aM: $author$project$Model$NotRequested, S: $elm$core$Maybe$Nothing, eS: $elm$core$Maybe$Nothing, bB: false, cg: flags.cg, bC: $elm$core$Maybe$Nothing, z: sidebarState, cS: 320, aA: false, e5: _List_Nil, bI: 0, fk: 1 },
+      { aG: flags.aG, d4: $elm$core$Dict$empty, bq: $elm$core$Maybe$Nothing, br: true, c8: 400, dc: 0, bu: $elm$core$Set$empty, el: $author$project$Filters$resetFilters, b9: false, ax: false, dr: false, gb: manifestUrl, cs: false, ao: 0, ct: false, cu: true, dA: _List_Nil, bD: $elm$core$Maybe$Nothing, e_: $elm$core$Dict$empty, O: $author$project$Model$ResourceNotRequested, aR: $author$project$Model$NotRequested, V: $elm$core$Maybe$Nothing, fa: $elm$core$Maybe$Nothing, bG: false, cJ: flags.cJ, bH: $elm$core$Maybe$Nothing, D: sidebarState, dJ: 320, aE: false, fn: _List_Nil, bN: 0, fy: 1 },
       $elm$core$Platform$Cmd$batch(
         _List_fromArray(
           [
-            A3($author$project$IIIF$Request$requestResource, $author$project$Msg$ServerRespondedWithResource, flags.aC, manifestUrl),
+            A3($author$project$IIIF$Request$requestResource, $author$project$Msg$ServerRespondedWithResource, flags.aG, manifestUrl),
             A2(
               $elm$core$Task$perform,
               function(_v0) {
@@ -8703,18 +8895,18 @@
     return { $: 11, a };
   };
   var $author$project$Msg$UserChangedZoomLevel = function(a) {
-    return { $: 81, a };
+    return { $: 42, a };
   };
   var $author$project$Msg$UserDraggedCollectionSidebarResize = function(a) {
     return { $: 9, a };
   };
   var $author$project$Msg$UserDraggedSidebarResize = function(a) {
-    return { $: 78, a };
+    return { $: 39, a };
   };
   var $author$project$Msg$UserEndedCollectionSidebarResize = { $: 10 };
-  var $author$project$Msg$UserEndedSidebarResize = { $: 79 };
+  var $author$project$Msg$UserEndedSidebarResize = { $: 40 };
   var $author$project$Msg$ViewerLoadingChanged = function(a) {
-    return { $: 77, a };
+    return { $: 38, a };
   };
   var $elm$core$Platform$Sub$batch = _Platform_batch;
   var $author$project$Main$fullscreenChanged = _Platform_incomingPort("fullscreenChanged", $elm$json$Json$Decode$bool);
@@ -8726,7 +8918,7 @@
   );
   var $elm$browser$Browser$Events$State = F2(
     function(subs, pids) {
-      return { er: pids, e_: subs };
+      return { eT: pids, fi: subs };
     }
   );
   var $elm$browser$Browser$Events$init = $elm$core$Task$succeed(
@@ -8846,7 +9038,7 @@
   );
   var $elm$browser$Browser$Events$Event = F2(
     function(key, event) {
-      return { dF: event, d7: key };
+      return { eh: event, eG: key };
     }
   );
   var $elm$browser$Browser$Events$spawn = F3(
@@ -8933,7 +9125,7 @@
         stepLeft,
         stepBoth,
         stepRight,
-        state.er,
+        state.eT,
         $elm$core$Dict$fromList(newSubs),
         _Utils_Tuple3(_List_Nil, $elm$core$Dict$empty, _List_Nil)
       );
@@ -8969,8 +9161,8 @@
   );
   var $elm$browser$Browser$Events$onSelfMsg = F3(
     function(router, _v0, state) {
-      var key = _v0.d7;
-      var event = _v0.dF;
+      var key = _v0.eG;
+      var event = _v0.eh;
       var toMessage = function(_v2) {
         var subKey = _v2.a;
         var _v3 = _v2.b;
@@ -8979,7 +9171,7 @@
         var decoder = _v3.c;
         return _Utils_eq(subKey, key) ? A2(_Browser_decodeEvent, decoder, event) : $elm$core$Maybe$Nothing;
       };
-      var messages = A2($elm$core$List$filterMap, toMessage, state.e_);
+      var messages = A2($elm$core$List$filterMap, toMessage, state.fi);
       return A2(
         $elm$core$Task$andThen,
         function(_v1) {
@@ -9032,7 +9224,7 @@
           $author$project$Main$zoomChanged($author$project$Msg$UserChangedZoomLevel),
           $author$project$Main$viewerLoadingChanged($author$project$Msg$ViewerLoadingChanged),
           (function() {
-            var _v0 = model.bC;
+            var _v0 = model.bH;
             if (!_v0.$) {
               return $elm$core$Platform$Sub$batch(
                 _List_fromArray(
@@ -9055,7 +9247,7 @@
             }
           })(),
           (function() {
-            var _v1 = model.bl;
+            var _v1 = model.bq;
             if (!_v1.$) {
               return $elm$core$Platform$Sub$batch(
                 _List_fromArray(
@@ -9087,7 +9279,7 @@
   var $elm$core$String$cons = _String_cons;
   var $robinheghan$murmur3$Murmur3$HashData = F4(
     function(shift, seed, hash, charsProcessed) {
-      return { aV: charsProcessed, a0: hash, eQ: seed, a6: shift };
+      return { aZ: charsProcessed, a3: hash, e8: seed, a9: shift };
     }
   );
   var $robinheghan$murmur3$Murmur3$c1 = 3432918353;
@@ -9103,16 +9295,16 @@
     }
   );
   var $robinheghan$murmur3$Murmur3$finalize = function(data) {
-    var acc = !!data.a0 ? data.eQ ^ A2(
+    var acc = !!data.a3 ? data.e8 ^ A2(
       $robinheghan$murmur3$Murmur3$multiplyBy,
       $robinheghan$murmur3$Murmur3$c2,
       A2(
         $robinheghan$murmur3$Murmur3$rotlBy,
         15,
-        A2($robinheghan$murmur3$Murmur3$multiplyBy, $robinheghan$murmur3$Murmur3$c1, data.a0)
+        A2($robinheghan$murmur3$Murmur3$multiplyBy, $robinheghan$murmur3$Murmur3$c1, data.a3)
       )
-    ) : data.eQ;
-    var h0 = acc ^ data.aV;
+    ) : data.e8;
+    var h0 = acc ^ data.aZ;
     var h1 = A2($robinheghan$murmur3$Murmur3$multiplyBy, 2246822507, h0 ^ h0 >>> 16);
     var h2 = A2($robinheghan$murmur3$Murmur3$multiplyBy, 3266489909, h1 ^ h1 >>> 13);
     return (h2 ^ h2 >>> 16) >>> 0;
@@ -9141,17 +9333,17 @@
   );
   var $robinheghan$murmur3$Murmur3$hashFold = F2(
     function(c, data) {
-      var res = data.a0 | (255 & $elm$core$Char$toCode(c)) << data.a6;
-      var _v0 = data.a6;
+      var res = data.a3 | (255 & $elm$core$Char$toCode(c)) << data.a9;
+      var _v0 = data.a9;
       if (_v0 === 24) {
         return {
-          aV: data.aV + 1,
-          a0: 0,
-          eQ: A2($robinheghan$murmur3$Murmur3$mix, data.eQ, res),
-          a6: 0
+          aZ: data.aZ + 1,
+          a3: 0,
+          e8: A2($robinheghan$murmur3$Murmur3$mix, data.e8, res),
+          a9: 0
         };
       } else {
-        return { aV: data.aV + 1, a0: res, eQ: data.eQ, a6: data.a6 + 8 };
+        return { aZ: data.aZ + 1, a3: res, e8: data.e8, a9: data.a9 + 8 };
       }
     }
   );
@@ -9963,9 +10155,702 @@
   var $author$project$Msg$ServerRespondedWithManifestFromCollection = function(a) {
     return { $: 6, a };
   };
+  var $author$project$Filters$applyFilterToggle = F3(
+    function(toggle, enabled, filters) {
+      switch (toggle) {
+        case 0:
+          return _Utils_update(
+            filters,
+            { c_: enabled }
+          );
+        case 1:
+          return _Utils_update(
+            filters,
+            { c4: enabled }
+          );
+        case 2:
+          return _Utils_update(
+            filters,
+            { c5: enabled }
+          );
+        case 3:
+          return _Utils_update(
+            filters,
+            { c6: enabled }
+          );
+        case 4:
+          return _Utils_update(
+            filters,
+            { c7: enabled }
+          );
+        case 5:
+          return _Utils_update(
+            filters,
+            { db: enabled }
+          );
+        case 6:
+          return _Utils_update(
+            filters,
+            { c9: enabled }
+          );
+        case 7:
+          return _Utils_update(
+            filters,
+            { da: enabled }
+          );
+        case 8:
+          return _Utils_update(
+            filters,
+            { dd: enabled }
+          );
+        case 9:
+          return _Utils_update(
+            filters,
+            { de: enabled }
+          );
+        case 10:
+          return _Utils_update(
+            filters,
+            { di: enabled }
+          );
+        case 11:
+          return _Utils_update(
+            filters,
+            { dl: enabled }
+          );
+        case 12:
+          return _Utils_update(
+            filters,
+            { dm: enabled }
+          );
+        case 13:
+          return _Utils_update(
+            filters,
+            { dn: enabled }
+          );
+        case 14:
+          return _Utils_update(
+            filters,
+            { $7: enabled }
+          );
+        case 15:
+          return _Utils_update(
+            filters,
+            { dt: enabled }
+          );
+        case 16:
+          return _Utils_update(
+            filters,
+            { dw: enabled }
+          );
+        case 17:
+          return _Utils_update(
+            filters,
+            { dB: enabled }
+          );
+        case 18:
+          return _Utils_update(
+            filters,
+            { dE: enabled }
+          );
+        case 19:
+          return _Utils_update(
+            filters,
+            { dG: enabled }
+          );
+        case 20:
+          return _Utils_update(
+            filters,
+            { dP: enabled }
+          );
+        case 21:
+          return _Utils_update(
+            filters,
+            { dQ: enabled }
+          );
+        default:
+          return _Utils_update(
+            filters,
+            { dR: enabled }
+          );
+      }
+    }
+  );
   var $elm$core$Basics$clamp = F3(
     function(low, high, number) {
       return _Utils_cmp(number, low) < 0 ? low : _Utils_cmp(number, high) > 0 ? high : number;
+    }
+  );
+  var $author$project$Filters$floatFilterConfig = function(value) {
+    switch (value) {
+      case 0:
+        return {
+          f: function($) {
+            return $.b_;
+          },
+          l: 1,
+          m: 0,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { b_: v }
+              );
+            }
+          )
+        };
+      case 1:
+        return {
+          f: function($) {
+            return $.b4;
+          },
+          l: 4,
+          m: 0,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { b4: v }
+              );
+            }
+          )
+        };
+      case 2:
+        return {
+          f: function($) {
+            return $.ca;
+          },
+          l: 4,
+          m: 0.1,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { ca: v }
+              );
+            }
+          )
+        };
+      case 3:
+        return {
+          f: function($) {
+            return $.cn;
+          },
+          l: 2,
+          m: 0,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { cn: v }
+              );
+            }
+          )
+        };
+      case 4:
+        return {
+          f: function($) {
+            return $.cw;
+          },
+          l: 2,
+          m: 0,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { cw: v }
+              );
+            }
+          )
+        };
+      case 5:
+        return {
+          f: function($) {
+            return $.cx;
+          },
+          l: 2,
+          m: 0,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { cx: v }
+              );
+            }
+          )
+        };
+      case 6:
+        return {
+          f: function($) {
+            return $.cz;
+          },
+          l: 2,
+          m: 0,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { cz: v }
+              );
+            }
+          )
+        };
+      default:
+        return {
+          f: function($) {
+            return $.cS;
+          },
+          l: 3,
+          m: 0,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { cS: v }
+              );
+            }
+          )
+        };
+    }
+  };
+  var $author$project$Filters$applyFloatFilter = F3(
+    function(filterValue, raw, filters) {
+      var parsed = $elm$core$String$toFloat(raw);
+      var config = $author$project$Filters$floatFilterConfig(filterValue);
+      var nextValue = (function() {
+        if (!parsed.$) {
+          var v = parsed.a;
+          return A3($elm$core$Basics$clamp, config.m, config.l, v);
+        } else {
+          return config.f(filters);
+        }
+      })();
+      return A2(config.g, nextValue, filters);
+    }
+  );
+  var $author$project$Filters$ensureOdd = function(v) {
+    return !A2($elm$core$Basics$modBy, 2, v) ? v + 1 : v;
+  };
+  var $author$project$Filters$validateMorphKernel = function(v) {
+    return v === 3 || (v === 5 || v === 7) ? v : 3;
+  };
+  var $author$project$Filters$intFilterConfig = function(value) {
+    switch (value) {
+      case 0:
+        return {
+          f: function($) {
+            return $.bR;
+          },
+          l: 50,
+          m: -50,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { bR: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Nothing
+        };
+      case 1:
+        return {
+          f: function($) {
+            return $.bS;
+          },
+          l: 51,
+          m: 3,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { bS: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Just($author$project$Filters$ensureOdd)
+        };
+      case 2:
+        return {
+          f: function($) {
+            return $.bW;
+          },
+          l: 255,
+          m: -255,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { bW: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Nothing
+        };
+      case 3:
+        return {
+          f: function($) {
+            return $.bX;
+          },
+          l: 100,
+          m: -100,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { bX: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Nothing
+        };
+      case 4:
+        return {
+          f: function($) {
+            return $.bY;
+          },
+          l: 100,
+          m: -100,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { bY: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Nothing
+        };
+      case 5:
+        return {
+          f: function($) {
+            return $.bZ;
+          },
+          l: 100,
+          m: -100,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { bZ: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Nothing
+        };
+      case 6:
+        return {
+          f: function($) {
+            return $.b2;
+          },
+          l: 255,
+          m: 0,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { b2: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Nothing
+        };
+      case 7:
+        return {
+          f: function($) {
+            return $.b1;
+          },
+          l: 255,
+          m: 0,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { b1: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Nothing
+        };
+      case 8:
+        return {
+          f: function($) {
+            return $.ce;
+          },
+          l: 100,
+          m: -100,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { ce: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Nothing
+        };
+      case 9:
+        return {
+          f: function($) {
+            return $.cl;
+          },
+          l: 7,
+          m: 3,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { cl: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Just($author$project$Filters$validateMorphKernel)
+        };
+      case 10:
+        return {
+          f: function($) {
+            return $.cD;
+          },
+          l: 180,
+          m: -180,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { cD: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Nothing
+        };
+      case 11:
+        return {
+          f: function($) {
+            return $.cH;
+          },
+          l: 100,
+          m: -100,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { cH: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Nothing
+        };
+      case 12:
+        return {
+          f: function($) {
+            return $.cP;
+          },
+          l: 255,
+          m: 0,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { cP: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Nothing
+        };
+      default:
+        return {
+          f: function($) {
+            return $.cU;
+          },
+          l: 100,
+          m: -100,
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { cU: v }
+              );
+            }
+          ),
+          n: $elm$core$Maybe$Nothing
+        };
+    }
+  };
+  var $author$project$Filters$applyIntFilter = F3(
+    function(filterValue, raw, filters) {
+      var parsed = $elm$core$String$toInt(raw);
+      var config = $author$project$Filters$intFilterConfig(filterValue);
+      var nextValue = (function() {
+        if (!parsed.$) {
+          var v = parsed.a;
+          var clamped = A3($elm$core$Basics$clamp, config.m, config.l, v);
+          var _v1 = config.n;
+          if (!_v1.$) {
+            var validator = _v1.a;
+            return validator(clamped);
+          } else {
+            return clamped;
+          }
+        } else {
+          return config.f(filters);
+        }
+      })();
+      return A2(config.g, nextValue, filters);
+    }
+  );
+  var $elm$core$Basics$always = F2(
+    function(a, _v0) {
+      return a;
+    }
+  );
+  var $author$project$Filters$stringFilterConfig = function(value) {
+    switch (value) {
+      case 0:
+        return {
+          f: function($) {
+            return $.b3;
+          },
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { b3: v }
+              );
+            }
+          ),
+          n: function(v) {
+            return A2(
+              $elm$core$List$member,
+              v,
+              _List_fromArray(
+                ["gray", "hot", "cool"]
+              )
+            );
+          }
+        };
+      case 1:
+        return {
+          f: function($) {
+            return $.b$;
+          },
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { b$: v }
+              );
+            }
+          ),
+          n: $elm$core$Basics$always(true)
+        };
+      case 2:
+        return {
+          f: function($) {
+            return $.b0;
+          },
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { b0: v }
+              );
+            }
+          ),
+          n: $elm$core$Basics$always(true)
+        };
+      case 3:
+        return {
+          f: function($) {
+            return $.b5;
+          },
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { b5: v }
+              );
+            }
+          ),
+          n: function(v) {
+            return A2(
+              $elm$core$List$member,
+              v,
+              _List_fromArray(
+                ["sharpen", "blur", "edge", "emboss"]
+              )
+            );
+          }
+        };
+      case 4:
+        return {
+          f: function($) {
+            return $.cm;
+          },
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { cm: v }
+              );
+            }
+          ),
+          n: function(v) {
+            return v === "erode" || v === "dilate";
+          }
+        };
+      case 5:
+        return {
+          f: function($) {
+            return $.cv;
+          },
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { cv: v }
+              );
+            }
+          ),
+          n: function(v) {
+            return A2(
+              $elm$core$List$member,
+              v,
+              _List_fromArray(
+                ["pca-rgb", "pca1", "pca2", "pca3"]
+              )
+            );
+          }
+        };
+      default:
+        return {
+          f: function($) {
+            return $.cy;
+          },
+          g: F2(
+            function(v, f) {
+              return _Utils_update(
+                f,
+                { cy: v }
+              );
+            }
+          ),
+          n: function(v) {
+            return A2(
+              $elm$core$List$member,
+              v,
+              _List_fromArray(
+                ["rg", "gb", "rb", "luma", "cmy", "heat"]
+              )
+            );
+          }
+        };
+    }
+  };
+  var $author$project$Filters$applyStringFilter = F3(
+    function(filterValue, raw, filters) {
+      var config = $author$project$Filters$stringFilterConfig(filterValue);
+      var nextValue = config.n(raw) ? raw : config.f(filters);
+      return A2(config.g, nextValue, filters);
     }
   );
   var $author$project$Main$ensureSidebarVisible = function(state) {
@@ -9981,10 +10866,10 @@
         function(state, stack) {
           loop:
             while (true) {
-              if (_Utils_eq(state.t.fQ, collectionId)) {
-                return $elm$core$Maybe$Just(state.t);
+              if (_Utils_eq(state.w.f2, collectionId)) {
+                return $elm$core$Maybe$Just(state.w);
               } else {
-                var _v0 = state.M;
+                var _v0 = state.P;
                 if (!_v0.b) {
                   if (!stack.b) {
                     return $elm$core$Maybe$Nothing;
@@ -10001,9 +10886,9 @@
                   var rest = _v0.b;
                   if (!item.$) {
                     var nested = item.a;
-                    var $temp$state = { t: nested, M: nested.d5 }, $temp$stack = A2(
+                    var $temp$state = { w: nested, P: nested.eE }, $temp$stack = A2(
                       $elm$core$List$cons,
-                      { t: state.t, M: rest },
+                      { w: state.w, P: rest },
                       stack
                     );
                     state = $temp$state;
@@ -10012,7 +10897,7 @@
                   } else {
                     var $temp$state = _Utils_update(
                       state,
-                      { M: rest }
+                      { P: rest }
                     ), $temp$stack = stack;
                     state = $temp$state;
                     stack = $temp$stack;
@@ -10025,7 +10910,7 @@
       );
       return A2(
         loop,
-        { t: collection, M: collection.d5 },
+        { w: collection, P: collection.eE },
         _List_Nil
       );
     }
@@ -10035,10 +10920,10 @@
   };
   var $author$project$Main$rangeIndexMapForRange = F2(
     function(canvasIndex, range) {
-      var _v4 = A2($author$project$Main$rangeItemsIndexMap, canvasIndex, range.d5);
+      var _v4 = A2($author$project$Main$rangeItemsIndexMap, canvasIndex, range.eE);
       var firstIndex = _v4.a;
       var childMap = _v4.b;
-      return A3($elm$core$Dict$insert, range.fQ, firstIndex, childMap);
+      return A3($elm$core$Dict$insert, range.f2, firstIndex, childMap);
     }
   );
   var $author$project$Main$rangeItemsIndexMap = F2(
@@ -10069,7 +10954,7 @@
                   return A2(
                     $elm$core$Maybe$withDefault,
                     $elm$core$Maybe$Nothing,
-                    A2($elm$core$Dict$get, range.fQ, rangeMap)
+                    A2($elm$core$Dict$get, range.f2, rangeMap)
                   );
                 }
               })();
@@ -10140,11 +11025,11 @@
           [
             _Utils_Tuple2(
               "direction",
-              $elm$json$Json$Encode$string($.dz)
+              $elm$json$Json$Encode$string($.eb)
             ),
             _Utils_Tuple2(
               "mode",
-              $elm$json$Json$Encode$string($.eb)
+              $elm$json$Json$Encode$string($.eK)
             )
           ]
         )
@@ -10161,7 +11046,7 @@
     }
   );
   var $author$project$IIIF$Manifest$canvasAspect = function(canvas) {
-    var _v0 = _Utils_Tuple2(canvas.cq, canvas.bW);
+    var _v0 = _Utils_Tuple2(canvas.cW, canvas.cc);
     if (!_v0.a.$ && !_v0.b.$) {
       var w = _v0.a.a;
       var h = _v0.b.a;
@@ -10170,20 +11055,25 @@
       return 1;
     }
   };
-  var $elm$core$List$head = function(list) {
-    if (list.b) {
-      var x = list.a;
-      var xs = list.b;
-      return $elm$core$Maybe$Just(x);
-    } else {
-      return $elm$core$Maybe$Nothing;
-    }
-  };
   var $author$project$IIIF$Utilities$find = F2(
     function(predicate, items) {
-      return $elm$core$List$head(
-        A2($elm$core$List$filter, predicate, items)
-      );
+      find:
+        while (true) {
+          if (!items.b) {
+            return $elm$core$Maybe$Nothing;
+          } else {
+            var x = items.a;
+            var rest = items.b;
+            if (predicate(x)) {
+              return $elm$core$Maybe$Just(x);
+            } else {
+              var $temp$predicate = predicate, $temp$items = rest;
+              predicate = $temp$predicate;
+              items = $temp$items;
+              continue find;
+            }
+          }
+        }
     }
   );
   var $author$project$IIIF$Language$extractTextFromLanguageMap = F2(
@@ -10261,7 +11151,7 @@
     }
   );
   var $author$project$IIIF$Manifest$canvasLabel = function(canvas) {
-    var _v0 = canvas.fW;
+    var _v0 = canvas.f8;
     if (!_v0.$) {
       var langMap = _v0.a;
       return A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 8, langMap);
@@ -10309,10 +11199,10 @@
       case 1:
         return "square";
       case 2:
-        var x = region.a.cr;
-        var y = region.a.cs;
-        var w = region.a.cp;
-        var h = region.a.bV;
+        var x = region.a.cX;
+        var y = region.a.cY;
+        var w = region.a.cV;
+        var h = region.a.cb;
         return A2(
           $elm$core$String$join,
           ",",
@@ -10325,10 +11215,10 @@
           )
         );
       default:
-        var x = region.a.cr;
-        var y = region.a.cs;
-        var w = region.a.cp;
-        var h = region.a.bV;
+        var x = region.a.cX;
+        var y = region.a.cY;
+        var w = region.a.cV;
+        var h = region.a.cb;
         return A2(
           $elm$core$String$join,
           ",",
@@ -10403,17 +11293,17 @@
       "/",
       _List_fromArray(
         [
-          _Utils_ap(params.Z, params.am),
-          $author$project$IIIF$Image$createIiifRegionComponent(params.b9),
-          $author$project$IIIF$Image$createIiifSizeComponent(params.ch),
-          $author$project$IIIF$Image$createIiifRotationComponent(params.eL),
-          $author$project$IIIF$Image$createIiifQualityComponent(params.cP) + ("." + $author$project$IIIF$Image$createIiifFormatComponent(params.cD))
+          _Utils_ap(params.ad, params.ap),
+          $author$project$IIIF$Image$createIiifRegionComponent(params.cA),
+          $author$project$IIIF$Image$createIiifSizeComponent(params.cK),
+          $author$project$IIIF$Image$createIiifRotationComponent(params.cD),
+          $author$project$IIIF$Image$createIiifQualityComponent(params.dF) + ("." + $author$project$IIIF$Image$createIiifFormatComponent(params.dj))
         ]
       )
     );
   };
   var $author$project$IIIF$Image$createIiifInfoUri = function(params) {
-    return params.Z + (params.am + "/info.json");
+    return params.ad + (params.ap + "/info.json");
   };
   var $author$project$IIIF$Image$createIiifImageAddress = function(iiifUri) {
     if (!iiifUri.$) {
@@ -10424,18 +11314,27 @@
       return $author$project$IIIF$Image$createIiifImageUri(params);
     }
   };
+  var $elm$core$List$head = function(list) {
+    if (list.b) {
+      var x = list.a;
+      var xs = list.b;
+      return $elm$core$Maybe$Just(x);
+    } else {
+      return $elm$core$Maybe$Nothing;
+    }
+  };
   var $elm$core$Basics$not = _Basics_not;
   var $author$project$IIIF$Image$imageServerToImageRequest = function(_v0) {
-    var host = _v0.Z;
-    var prefix = _v0.am;
+    var host = _v0.ad;
+    var prefix = _v0.ap;
     return {
-      cD: 0,
-      Z: host,
-      am: prefix,
-      cP: 3,
-      b9: $author$project$IIIF$Image$FullRegion,
-      eL: $author$project$IIIF$Image$NormalRotation(0),
-      ch: $author$project$IIIF$Image$MaxSize
+      dj: 0,
+      ad: host,
+      ap: prefix,
+      dF: 3,
+      cA: $author$project$IIIF$Image$FullRegion,
+      cD: $author$project$IIIF$Image$NormalRotation(0),
+      cK: $author$project$IIIF$Image$MaxSize
     };
   };
   var $author$project$IIIF$Image$setImageUriSize = F2(
@@ -10452,7 +11351,7 @@
       return $author$project$IIIF$Image$ImageUri(
         _Utils_update(
           normParams,
-          { ch: size }
+          { cK: size }
         )
       );
     }
@@ -10474,7 +11373,7 @@
   };
   var $author$project$Model$iiifImageToPageImage = F2(
     function(allImages, image) {
-      var tileSource = $author$project$IIIF$Image$createIiifImageAddress(image.fQ);
+      var tileSource = $author$project$IIIF$Image$createIiifImageAddress(image.f2);
       var thumbUrl = $author$project$IIIF$Manifest$thumbnailUrlFromInfo(tileSource);
       var label = A2(
         $elm$core$Maybe$withDefault,
@@ -10482,7 +11381,7 @@
         A2(
           $elm$core$Maybe$map,
           $author$project$IIIF$Language$extractLabelFromLanguageMap(8),
-          image.fW
+          image.f8
         )
       );
       var isFirst = _Utils_eq(
@@ -10492,25 +11391,25 @@
       var hasPrimary = A2(
         $elm$core$List$any,
         function(img) {
-          return !img.dY;
+          return !img.ev;
         },
         allImages
       );
-      var isPrimary = !image.dY || !hasPrimary && isFirst;
-      return { cF: isPrimary, fW: label, e4: thumbUrl, cm: tileSource };
+      var isPrimary = !image.ev || !hasPrimary && isFirst;
+      return { dp: isPrimary, f8: label, fm: thumbUrl, cQ: tileSource };
     }
   );
   var $author$project$Model$canvasToPage = function(canvas) {
     var images = A2(
       $elm$core$List$map,
-      $author$project$Model$iiifImageToPageImage(canvas.dZ),
-      canvas.dZ
+      $author$project$Model$iiifImageToPageImage(canvas.ew),
+      canvas.ew
     );
     return $elm$core$List$isEmpty(images) ? $elm$core$Maybe$Nothing : $elm$core$Maybe$Just(
       {
-        bO: $author$project$IIIF$Manifest$canvasAspect(canvas),
-        dZ: images,
-        fW: $author$project$IIIF$Manifest$canvasLabel(canvas)
+        bU: $author$project$IIIF$Manifest$canvasAspect(canvas),
+        ew: images,
+        f8: $author$project$IIIF$Manifest$canvasLabel(canvas)
       }
     );
   };
@@ -10527,7 +11426,7 @@
   );
   var $author$project$IIIF$Manifest$toCanvases = $author$project$IIIF$Manifest$withManifest(
     function($) {
-      return $.dg;
+      return $.d5;
     }
   );
   var $author$project$Model$manifestToPages = function(iiifManifest) {
@@ -10539,7 +11438,7 @@
   };
   var $author$project$IIIF$Manifest$manifestViewingLayout = $author$project$IIIF$Manifest$withManifest(
     function($) {
-      return $.fh;
+      return $.fv;
     }
   );
   var $elm$json$Json$Encode$float = _Json_wrap;
@@ -10564,16 +11463,16 @@
       A2(
         $elm$core$List$filter,
         function($) {
-          return $.cF;
+          return $.dp;
         },
-        page.dZ
+        page.ew
       )
     );
     if (!_v0.$) {
       var image = _v0.a;
       return $elm$core$Maybe$Just(image);
     } else {
-      return $elm$core$List$head(page.dZ);
+      return $elm$core$List$head(page.ew);
     }
   };
   var $author$project$Main$tileSourcesUpdated = _Platform_outgoingPort(
@@ -10582,12 +11481,12 @@
   );
   var $author$project$IIIF$Manifest$toRanges = $author$project$IIIF$Manifest$withManifest(
     function($) {
-      return $.eE;
+      return $.e$;
     }
   );
   var $author$project$IIIF$Manifest$toViewingDirection = $author$project$IIIF$Manifest$withManifest(
     function($) {
-      return $.fg;
+      return $.fu;
     }
   );
   var $author$project$Main$viewingDirectionToString = function(direction) {
@@ -10614,7 +11513,7 @@
           $author$project$Model$primaryImage,
           $elm$core$Maybe$map(
             function($) {
-              return $.cm;
+              return $.cQ;
             }
           )
         ),
@@ -10628,7 +11527,7 @@
       var pageAspects = A2(
         $elm$core$List$map,
         function($) {
-          return $.bO;
+          return $.bU;
         },
         pages
       );
@@ -10639,7 +11538,7 @@
           $elm$core$List$indexedMap,
           F2(
             function(index, canvas) {
-              return _Utils_Tuple2(canvas.fQ, index);
+              return _Utils_Tuple2(canvas.f2, index);
             }
           ),
           $author$project$IIIF$Manifest$toCanvases(manifest)
@@ -10658,16 +11557,16 @@
         _Utils_update(
           model,
           {
-            df: canvasIndexMap,
-            dJ: $author$project$Filters$resetFilters,
-            au: false,
-            b8: pages,
-            eD: rangeIndexMap,
-            aM: $author$project$Model$Loaded(manifest),
-            S: $elm$core$List$isEmpty(pages) ? $elm$core$Maybe$Nothing : $elm$core$Maybe$Just(0),
-            bB: shiftByOne,
-            e5: tileSources,
-            bI: viewMode
+            d4: canvasIndexMap,
+            el: $author$project$Filters$resetFilters,
+            ax: false,
+            dA: pages,
+            e_: rangeIndexMap,
+            aR: $author$project$Model$Loaded(manifest),
+            V: $elm$core$List$isEmpty(pages) ? $elm$core$Maybe$Nothing : $elm$core$Maybe$Just(0),
+            bG: shiftByOne,
+            fn: tileSources,
+            bN: viewMode
           }
         ),
         $elm$core$Platform$Cmd$batch(
@@ -10677,7 +11576,7 @@
               $author$project$Main$pageAspectsUpdated(pageAspects),
               $author$project$Main$zoomLevelUpdated(1),
               $author$project$Main$layoutConfigUpdated(
-                { dz: direction, eb: layoutMode }
+                { eb: direction, eK: layoutMode }
               )
             ]
           )
@@ -10696,7 +11595,7 @@
         return "Network error.";
       case 3:
         var metadata = err.a;
-        return "HTTP error: " + $elm$core$String$fromInt(metadata.gI);
+        return "HTTP error: " + $elm$core$String$fromInt(metadata.gW);
       default:
         var message = err.c;
         return "Bad response body: " + message;
@@ -10726,32 +11625,6 @@
     }
   );
   var $elm$core$Platform$Cmd$none = $elm$core$Platform$Cmd$batch(_List_Nil);
-  var $author$project$Main$parseFloatClamp = F4(
-    function(fallback, minValue, maxValue, raw) {
-      return A2(
-        $elm$core$Maybe$withDefault,
-        fallback,
-        A2(
-          $elm$core$Maybe$map,
-          A2($elm$core$Basics$clamp, minValue, maxValue),
-          $elm$core$String$toFloat(raw)
-        )
-      );
-    }
-  );
-  var $author$project$Main$parseIntClamp = F4(
-    function(fallback, minValue, maxValue, raw) {
-      return A2(
-        $elm$core$Maybe$withDefault,
-        fallback,
-        A2(
-          $elm$core$Maybe$map,
-          A2($elm$core$Basics$clamp, minValue, maxValue),
-          $elm$core$String$toInt(raw)
-        )
-      );
-    }
-  );
   var $elm$core$Set$remove = F2(
     function(key, _v0) {
       var dict = _v0;
@@ -10769,19 +11642,19 @@
               } else {
                 var frame = stack.a;
                 var rest = stack.b;
-                var baseCollection = frame.t;
+                var baseCollection = frame.w;
                 var $temp$updatedChild = _Utils_update(
                   baseCollection,
                   {
-                    d5: _Utils_ap(
+                    eE: _Utils_ap(
                       $elm$core$List$reverse(
                         A2(
                           $elm$core$List$cons,
                           $author$project$IIIF$Manifest$CollectionItem(updatedChild),
-                          frame.X
+                          frame.ab
                         )
                       ),
-                      frame.M
+                      frame.P
                     )
                   }
                 ), $temp$stack = rest;
@@ -10802,13 +11675,13 @@
             return A2(
               loopSearch,
               {
-                X: A2(
+                ab: A2(
                   $elm$core$List$cons,
                   $author$project$IIIF$Manifest$CollectionItem(updatedChild),
-                  frame.X
+                  frame.ab
                 ),
-                t: frame.t,
-                M: frame.M
+                w: frame.w,
+                P: frame.P
               },
               rest
             );
@@ -10817,18 +11690,18 @@
       );
       var loopSearch = F2(
         function(state, stack) {
-          if (_Utils_eq(state.t.fQ, collectionId)) {
+          if (_Utils_eq(state.w.f2, collectionId)) {
             return A2(rebuildUp, replacement, stack);
           } else {
-            var _v1 = state.M;
+            var _v1 = state.P;
             if (!_v1.b) {
-              var baseCollection = state.t;
+              var baseCollection = state.w;
               return A2(
                 continueSearch,
                 _Utils_update(
                   baseCollection,
                   {
-                    d5: $elm$core$List$reverse(state.X)
+                    eE: $elm$core$List$reverse(state.ab)
                   }
                 ),
                 stack
@@ -10840,10 +11713,10 @@
                 var nested = item.a;
                 return A2(
                   loopSearch,
-                  { X: _List_Nil, t: nested, M: nested.d5 },
+                  { ab: _List_Nil, w: nested, P: nested.eE },
                   A2(
                     $elm$core$List$cons,
-                    { X: state.X, t: state.t, M: rest },
+                    { ab: state.ab, w: state.w, P: rest },
                     stack
                   )
                 );
@@ -10853,8 +11726,8 @@
                   _Utils_update(
                     state,
                     {
-                      X: A2($elm$core$List$cons, item, state.X),
-                      M: rest
+                      ab: A2($elm$core$List$cons, item, state.ab),
+                      P: rest
                     }
                   ),
                   stack
@@ -10866,7 +11739,7 @@
       );
       return A2(
         loopSearch,
-        { X: _List_Nil, t: collection, M: collection.d5 },
+        { ab: _List_Nil, w: collection, P: collection.eE },
         _List_Nil
       );
     }
@@ -11004,7 +11877,7 @@
                       $elm$browser$Browser$Dom$setViewportOf,
                       "thumbs",
                       0,
-                      A2($elm$core$Basics$max, 0, thumb.dD.cs - container.dD.cs + viewport.gY.cs)
+                      A2($elm$core$Basics$max, 0, thumb.ef.cY - container.ef.cY + viewport.ha.cY)
                     );
                   }
                 ),
@@ -11054,7 +11927,7 @@
           [
             _Utils_Tuple2(
               "aspect",
-              $elm$json$Json$Encode$float($.bO)
+              $elm$json$Json$Encode$float($.bU)
             ),
             _Utils_Tuple2(
               "filters",
@@ -11064,230 +11937,258 @@
                     [
                       _Utils_Tuple2(
                         "adaptiveEnabled",
-                        $elm$json$Json$Encode$bool($2.cZ)
+                        $elm$json$Json$Encode$bool($2.c_)
                       ),
                       _Utils_Tuple2(
                         "adaptiveOffset",
-                        $elm$json$Json$Encode$int($2.c_)
+                        $elm$json$Json$Encode$int($2.bR)
                       ),
                       _Utils_Tuple2(
                         "adaptiveWindow",
-                        $elm$json$Json$Encode$int($2.c$)
+                        $elm$json$Json$Encode$int($2.bS)
                       ),
                       _Utils_Tuple2(
                         "brightness",
-                        $elm$json$Json$Encode$int($2.dc)
+                        $elm$json$Json$Encode$int($2.bW)
                       ),
                       _Utils_Tuple2(
                         "brightnessEnabled",
-                        $elm$json$Json$Encode$bool($2.dd)
+                        $elm$json$Json$Encode$bool($2.c4)
                       ),
                       _Utils_Tuple2(
                         "ccBlue",
-                        $elm$json$Json$Encode$int($2.dh)
+                        $elm$json$Json$Encode$int($2.bX)
                       ),
                       _Utils_Tuple2(
                         "ccBlueEnabled",
-                        $elm$json$Json$Encode$bool($2.di)
+                        $elm$json$Json$Encode$bool($2.c5)
                       ),
                       _Utils_Tuple2(
                         "ccGreen",
-                        $elm$json$Json$Encode$int($2.dj)
+                        $elm$json$Json$Encode$int($2.bY)
                       ),
                       _Utils_Tuple2(
                         "ccGreenEnabled",
-                        $elm$json$Json$Encode$bool($2.dk)
+                        $elm$json$Json$Encode$bool($2.c6)
                       ),
                       _Utils_Tuple2(
                         "ccRed",
-                        $elm$json$Json$Encode$int($2.dl)
+                        $elm$json$Json$Encode$int($2.bZ)
                       ),
                       _Utils_Tuple2(
                         "ccRedEnabled",
-                        $elm$json$Json$Encode$bool($2.dm)
+                        $elm$json$Json$Encode$bool($2.c7)
+                      ),
+                      _Utils_Tuple2(
+                        "colorReplaceBlend",
+                        $elm$json$Json$Encode$float($2.b_)
+                      ),
+                      _Utils_Tuple2(
+                        "colorReplaceEnabled",
+                        $elm$json$Json$Encode$bool($2.c9)
+                      ),
+                      _Utils_Tuple2(
+                        "colorReplacePreserveLum",
+                        $elm$json$Json$Encode$bool($2.da)
+                      ),
+                      _Utils_Tuple2(
+                        "colorReplaceSource",
+                        $elm$json$Json$Encode$string($2.b$)
+                      ),
+                      _Utils_Tuple2(
+                        "colorReplaceTarget",
+                        $elm$json$Json$Encode$string($2.b0)
+                      ),
+                      _Utils_Tuple2(
+                        "colorReplaceTolerance",
+                        $elm$json$Json$Encode$int($2.b1)
                       ),
                       _Utils_Tuple2(
                         "colormapCenter",
-                        $elm$json$Json$Encode$int($2.dp)
+                        $elm$json$Json$Encode$int($2.b2)
                       ),
                       _Utils_Tuple2(
                         "colormapEnabled",
-                        $elm$json$Json$Encode$bool($2.dq)
+                        $elm$json$Json$Encode$bool($2.db)
                       ),
                       _Utils_Tuple2(
                         "colormapPreset",
-                        $elm$json$Json$Encode$string($2.dr)
+                        $elm$json$Json$Encode$string($2.b3)
                       ),
                       _Utils_Tuple2(
                         "contrast",
-                        $elm$json$Json$Encode$float($2.ds)
+                        $elm$json$Json$Encode$float($2.b4)
                       ),
                       _Utils_Tuple2(
                         "contrastEnabled",
-                        $elm$json$Json$Encode$bool($2.dt)
+                        $elm$json$Json$Encode$bool($2.dd)
                       ),
                       _Utils_Tuple2(
                         "convolutionEnabled",
-                        $elm$json$Json$Encode$bool($2.du)
+                        $elm$json$Json$Encode$bool($2.de)
                       ),
                       _Utils_Tuple2(
                         "convolutionPreset",
-                        $elm$json$Json$Encode$string($2.dv)
+                        $elm$json$Json$Encode$string($2.b5)
                       ),
                       _Utils_Tuple2(
                         "flip",
-                        $elm$json$Json$Encode$bool($2.dK)
+                        $elm$json$Json$Encode$bool($2.di)
                       ),
                       _Utils_Tuple2(
                         "gamma",
-                        $elm$json$Json$Encode$float($2.dO)
+                        $elm$json$Json$Encode$float($2.ca)
                       ),
                       _Utils_Tuple2(
                         "gammaEnabled",
-                        $elm$json$Json$Encode$bool($2.dP)
+                        $elm$json$Json$Encode$bool($2.dl)
                       ),
                       _Utils_Tuple2(
                         "grayscale",
-                        $elm$json$Json$Encode$bool($2.dT)
+                        $elm$json$Json$Encode$bool($2.dm)
                       ),
                       _Utils_Tuple2(
                         "hue",
-                        $elm$json$Json$Encode$int($2.dW)
+                        $elm$json$Json$Encode$int($2.ce)
                       ),
                       _Utils_Tuple2(
                         "hueEnabled",
-                        $elm$json$Json$Encode$bool($2.dX)
+                        $elm$json$Json$Encode$bool($2.dn)
                       ),
                       _Utils_Tuple2(
                         "invert",
-                        $elm$json$Json$Encode$bool($2.d3)
+                        $elm$json$Json$Encode$bool($2.$7)
                       ),
                       _Utils_Tuple2(
                         "morphEnabled",
-                        $elm$json$Json$Encode$bool($2.ed)
+                        $elm$json$Json$Encode$bool($2.dt)
                       ),
                       _Utils_Tuple2(
                         "morphKernel",
-                        $elm$json$Json$Encode$int($2.ee)
+                        $elm$json$Json$Encode$int($2.cl)
                       ),
                       _Utils_Tuple2(
                         "morphOperation",
-                        $elm$json$Json$Encode$string($2.ef)
+                        $elm$json$Json$Encode$string($2.cm)
                       ),
                       _Utils_Tuple2(
                         "normalizeEnabled",
-                        $elm$json$Json$Encode$bool($2.el)
+                        $elm$json$Json$Encode$bool($2.dw)
                       ),
                       _Utils_Tuple2(
                         "normalizeStrength",
-                        $elm$json$Json$Encode$float($2.em)
+                        $elm$json$Json$Encode$float($2.cn)
                       ),
                       _Utils_Tuple2(
                         "pcaEnabled",
-                        $elm$json$Json$Encode$bool($2.ep)
+                        $elm$json$Json$Encode$bool($2.dB)
                       ),
                       _Utils_Tuple2(
                         "pcaMode",
-                        $elm$json$Json$Encode$string($2.eq)
+                        $elm$json$Json$Encode$string($2.cv)
                       ),
                       _Utils_Tuple2(
                         "pseudoColorBlue",
-                        $elm$json$Json$Encode$float($2.ey)
+                        $elm$json$Json$Encode$float($2.cw)
                       ),
                       _Utils_Tuple2(
                         "pseudoColorEnabled",
-                        $elm$json$Json$Encode$bool($2.ez)
+                        $elm$json$Json$Encode$bool($2.dE)
                       ),
                       _Utils_Tuple2(
                         "pseudoColorGreen",
-                        $elm$json$Json$Encode$float($2.eA)
+                        $elm$json$Json$Encode$float($2.cx)
                       ),
                       _Utils_Tuple2(
                         "pseudoColorMode",
-                        $elm$json$Json$Encode$string($2.eB)
+                        $elm$json$Json$Encode$string($2.cy)
                       ),
                       _Utils_Tuple2(
                         "pseudoColorRed",
-                        $elm$json$Json$Encode$float($2.eC)
+                        $elm$json$Json$Encode$float($2.cz)
                       ),
                       _Utils_Tuple2(
                         "rotation",
-                        $elm$json$Json$Encode$int($2.eL)
+                        $elm$json$Json$Encode$int($2.cD)
                       ),
                       _Utils_Tuple2(
                         "saturation",
-                        $elm$json$Json$Encode$int($2.eN)
+                        $elm$json$Json$Encode$int($2.cH)
                       ),
                       _Utils_Tuple2(
                         "saturationEnabled",
-                        $elm$json$Json$Encode$bool($2.eO)
+                        $elm$json$Json$Encode$bool($2.dG)
                       ),
                       _Utils_Tuple2(
                         "threshold",
-                        $elm$json$Json$Encode$int($2.e2)
+                        $elm$json$Json$Encode$int($2.cP)
                       ),
                       _Utils_Tuple2(
                         "thresholdEnabled",
-                        $elm$json$Json$Encode$bool($2.e3)
+                        $elm$json$Json$Encode$bool($2.dP)
                       ),
                       _Utils_Tuple2(
                         "unsharpAmount",
-                        $elm$json$Json$Encode$float($2.fb)
+                        $elm$json$Json$Encode$float($2.cS)
                       ),
                       _Utils_Tuple2(
                         "unsharpEnabled",
-                        $elm$json$Json$Encode$bool($2.fc)
+                        $elm$json$Json$Encode$bool($2.dQ)
                       ),
                       _Utils_Tuple2(
                         "vibrance",
-                        $elm$json$Json$Encode$int($2.fe)
+                        $elm$json$Json$Encode$int($2.cU)
                       ),
                       _Utils_Tuple2(
                         "vibranceEnabled",
-                        $elm$json$Json$Encode$bool($2.ff)
+                        $elm$json$Json$Encode$bool($2.dR)
                       )
                     ]
                   )
                 );
-              })($.dJ)
+              })($.el)
             ),
             _Utils_Tuple2(
               "tileSource",
-              $elm$json$Json$Encode$string($.cm)
+              $elm$json$Json$Encode$string($.cQ)
             )
           ]
         )
       );
     }
   );
+  var $author$project$Model$getPageAt = F2(
+    function(index, model) {
+      return $elm$core$List$head(
+        A2($elm$core$List$drop, index, model.dA)
+      );
+    }
+  );
   var $author$project$Main$sendPageViewPreview = function(model) {
-    return model.b7 ? A2(
+    return model.ct ? A2(
       $elm$core$Maybe$withDefault,
       $elm$core$Platform$Cmd$none,
       A2(
         $elm$core$Maybe$andThen,
         function(page) {
-          var maybeImage = $elm$core$List$head(
-            A2($elm$core$List$drop, model.al, page.dZ)
-          );
           return A2(
             $elm$core$Maybe$map,
             function(image) {
               return $author$project$Main$filterPreviewUpdated(
-                { bO: page.bO, dJ: model.dJ, cm: image.cm }
+                { bU: page.bU, el: model.el, cQ: image.cQ }
               );
             },
-            maybeImage
+            $elm$core$List$head(
+              A2($elm$core$List$drop, model.ao, page.ew)
+            )
           );
         },
         A2(
           $elm$core$Maybe$andThen,
           function(index) {
-            return $elm$core$List$head(
-              A2($elm$core$List$drop, index, model.b8)
-            );
+            return A2($author$project$Model$getPageAt, index, model);
           },
-          model.S
+          model.V
         )
       )
     ) : $elm$core$Platform$Cmd$none;
@@ -11298,7 +12199,7 @@
       return _Utils_update(
         model,
         {
-          dJ: updater(model.dJ)
+          el: updater(model.el)
         }
       );
     }
@@ -11312,8 +12213,8 @@
       );
     }
   );
-  var $author$project$Config$zoomInFactor = 1.6;
-  var $author$project$Config$zoomOutFactor = 1 / $author$project$Config$zoomInFactor;
+  var $author$project$Main$zoomInFactor = 1.6;
+  var $author$project$Main$zoomOutFactor = 1 / $author$project$Main$zoomInFactor;
   var $author$project$Main$update = F2(
     function(msg, model) {
       switch (msg.$) {
@@ -11322,7 +12223,7 @@
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { bU: enabled }
+              { b9: enabled }
             ),
             $elm$core$Platform$Cmd$none
           );
@@ -11338,8 +12239,8 @@
               _Utils_update(
                 model,
                 {
-                  au: false,
-                  aM: $author$project$Model$Failed(
+                  ax: false,
+                  aR: $author$project$Model$Failed(
                     $author$project$Main$httpErrorToString(err)
                   )
                 }
@@ -11361,8 +12262,8 @@
                 _Utils_update(
                   nextModel,
                   {
-                    bm: false,
-                    L: $author$project$Model$ResourceLoadedManifest(manifest)
+                    br: false,
+                    O: $author$project$Model$ResourceLoadedManifest(manifest)
                   }
                 ),
                 cmd
@@ -11375,18 +12276,18 @@
                 _Utils_update(
                   model,
                   {
-                    bm: true,
-                    au: false,
-                    L: $author$project$Model$ResourceLoadedCollection(
+                    br: true,
+                    ax: false,
+                    O: $author$project$Model$ResourceLoadedCollection(
                       {
-                        t: A2($author$project$IIIF$Manifest$IIIFCollection, version, collection),
-                        bo: $elm$core$Set$empty,
-                        b_: $elm$core$Set$empty,
-                        aj: $elm$core$Set$empty,
-                        eR: $elm$core$Maybe$Nothing
+                        w: A2($author$project$IIIF$Manifest$IIIFCollection, version, collection),
+                        bt: $elm$core$Set$empty,
+                        ch: $elm$core$Set$empty,
+                        am: $elm$core$Set$empty,
+                        e9: $elm$core$Maybe$Nothing
                       }
                     ),
-                    aM: $author$project$Model$NotRequested
+                    aR: $author$project$Model$NotRequested
                   }
                 ),
                 $elm$core$Platform$Cmd$none
@@ -11398,8 +12299,8 @@
               _Utils_update(
                 model,
                 {
-                  au: false,
-                  L: $author$project$Model$ResourceFailed(
+                  ax: false,
+                  O: $author$project$Model$ResourceFailed(
                     $author$project$Main$httpErrorToString(err)
                   )
                 }
@@ -11409,12 +12310,12 @@
           }
         case 3:
           var collectionId = msg.a;
-          var _v8 = model.L;
+          var _v8 = model.O;
           if (_v8.$ === 3) {
             var collectionState = _v8.a;
-            var isExpanded = A2($elm$core$Set$member, collectionId, collectionState.bo);
-            var nextExpandedIds = isExpanded ? A2($elm$core$Set$remove, collectionId, collectionState.bo) : A2($elm$core$Set$insert, collectionId, collectionState.bo);
-            var _v9 = collectionState.t;
+            var isExpanded = A2($elm$core$Set$member, collectionId, collectionState.bt);
+            var nextExpandedIds = isExpanded ? A2($elm$core$Set$remove, collectionId, collectionState.bt) : A2($elm$core$Set$insert, collectionId, collectionState.bt);
+            var _v9 = collectionState.w;
             var rootCollection = _v9.b;
             var isItemsEmpty = A2(
               $elm$core$Maybe$withDefault,
@@ -11424,30 +12325,30 @@
                 A2(
                   $elm$core$Basics$composeR,
                   function($) {
-                    return $.d5;
+                    return $.eE;
                   },
                   $elm$core$List$isEmpty
                 ),
                 A2($author$project$Main$findCollectionById, collectionId, rootCollection)
               )
             );
-            var shouldRequest = isItemsEmpty && (!A2($elm$core$Set$member, collectionId, collectionState.b_) && !A2($elm$core$Set$member, collectionId, collectionState.aj));
-            var nextLoadingIds = shouldRequest ? A2($elm$core$Set$insert, collectionId, collectionState.aj) : collectionState.aj;
+            var shouldRequest = isItemsEmpty && (!A2($elm$core$Set$member, collectionId, collectionState.ch) && !A2($elm$core$Set$member, collectionId, collectionState.am));
+            var nextLoadingIds = shouldRequest ? A2($elm$core$Set$insert, collectionId, collectionState.am) : collectionState.am;
             var nextState = _Utils_update(
               collectionState,
-              { bo: nextExpandedIds, aj: nextLoadingIds }
+              { bt: nextExpandedIds, am: nextLoadingIds }
             );
             return _Utils_Tuple2(
               _Utils_update(
                 model,
                 {
-                  L: $author$project$Model$ResourceLoadedCollection(nextState)
+                  O: $author$project$Model$ResourceLoadedCollection(nextState)
                 }
               ),
               shouldRequest ? A3(
                 $author$project$IIIF$Request$requestResource,
                 $author$project$Msg$ServerRespondedWithCollectionItem(collectionId),
-                model.aC,
+                model.aG,
                 collectionId
               ) : $elm$core$Platform$Cmd$none
             );
@@ -11457,33 +12358,33 @@
         case 4:
           var collectionId = msg.a;
           var result = msg.b;
-          var _v10 = model.L;
+          var _v10 = model.O;
           if (_v10.$ === 3) {
             var collectionState = _v10.a;
-            var nextLoadingIds = A2($elm$core$Set$remove, collectionId, collectionState.aj);
+            var nextLoadingIds = A2($elm$core$Set$remove, collectionId, collectionState.am);
             if (!result.$) {
               var _v12 = result.a;
               var resource = _v12.b;
               if (resource.$ === 1) {
                 var _v14 = resource.a;
                 var fetchedCollection = _v14.b;
-                var _v15 = collectionState.t;
+                var _v15 = collectionState.w;
                 var rootVersion = _v15.a;
                 var rootCollection = _v15.b;
                 var nextCollection = A3($author$project$Main$replaceCollectionById, collectionId, fetchedCollection, rootCollection);
                 var nextState = _Utils_update(
                   collectionState,
                   {
-                    t: A2($author$project$IIIF$Manifest$IIIFCollection, rootVersion, nextCollection),
-                    b_: A2($elm$core$Set$insert, collectionId, collectionState.b_),
-                    aj: nextLoadingIds
+                    w: A2($author$project$IIIF$Manifest$IIIFCollection, rootVersion, nextCollection),
+                    ch: A2($elm$core$Set$insert, collectionId, collectionState.ch),
+                    am: nextLoadingIds
                   }
                 );
                 return _Utils_Tuple2(
                   _Utils_update(
                     model,
                     {
-                      L: $author$project$Model$ResourceLoadedCollection(nextState)
+                      O: $author$project$Model$ResourceLoadedCollection(nextState)
                     }
                   ),
                   $elm$core$Platform$Cmd$none
@@ -11493,10 +12394,10 @@
                   _Utils_update(
                     model,
                     {
-                      L: $author$project$Model$ResourceLoadedCollection(
+                      O: $author$project$Model$ResourceLoadedCollection(
                         _Utils_update(
                           collectionState,
-                          { aj: nextLoadingIds }
+                          { am: nextLoadingIds }
                         )
                       )
                     }
@@ -11509,10 +12410,10 @@
                 _Utils_update(
                   model,
                   {
-                    L: $author$project$Model$ResourceLoadedCollection(
+                    O: $author$project$Model$ResourceLoadedCollection(
                       _Utils_update(
                         collectionState,
-                        { aj: nextLoadingIds }
+                        { am: nextLoadingIds }
                       )
                     )
                   }
@@ -11526,26 +12427,26 @@
         case 5:
           var manifestId = msg.a;
           var manifestUrl = msg.b;
-          var _v16 = model.L;
+          var _v16 = model.O;
           if (_v16.$ === 3) {
             var collectionState = _v16.a;
             return _Utils_Tuple2(
               _Utils_update(
                 model,
                 {
-                  au: true,
-                  L: $author$project$Model$ResourceLoadedCollection(
+                  ax: true,
+                  O: $author$project$Model$ResourceLoadedCollection(
                     _Utils_update(
                       collectionState,
                       {
-                        eR: $elm$core$Maybe$Just(manifestId)
+                        e9: $elm$core$Maybe$Just(manifestId)
                       }
                     )
                   ),
-                  aM: $author$project$Model$Loading
+                  aR: $author$project$Model$Loading
                 }
               ),
-              A3($author$project$IIIF$Request$requestManifest, $author$project$Msg$ServerRespondedWithManifestFromCollection, model.aC, manifestUrl)
+              A3($author$project$IIIF$Request$requestManifest, $author$project$Msg$ServerRespondedWithManifestFromCollection, model.aG, manifestUrl)
             );
           } else {
             return _Utils_Tuple2(model, $elm$core$Platform$Cmd$none);
@@ -11562,8 +12463,8 @@
               _Utils_update(
                 model,
                 {
-                  au: false,
-                  aM: $author$project$Model$Failed(
+                  ax: false,
+                  aR: $author$project$Model$Failed(
                     $author$project$Main$httpErrorToString(err)
                   )
                 }
@@ -11575,7 +12476,7 @@
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { bm: !model.bm }
+              { br: !model.br }
             ),
             $elm$core$Platform$Cmd$none
           );
@@ -11585,8 +12486,8 @@
             _Utils_update(
               model,
               {
-                bl: $elm$core$Maybe$Just(
-                  { ci: model.cz, cj: clientX }
+                bq: $elm$core$Maybe$Just(
+                  { cL: model.c8, cM: clientX }
                 )
               }
             ),
@@ -11594,14 +12495,14 @@
           );
         case 9:
           var clientX = msg.a;
-          var _v19 = model.bl;
+          var _v19 = model.bq;
           if (!_v19.$) {
             var drag = _v19.a;
-            var nextWidth = A3($elm$core$Basics$clamp, 240, 480, drag.ci + (clientX - drag.cj));
+            var nextWidth = A3($elm$core$Basics$clamp, 240, 480, drag.cL + (clientX - drag.cM));
             return _Utils_Tuple2(
               _Utils_update(
                 model,
-                { cz: nextWidth }
+                { c8: nextWidth }
               ),
               $elm$core$Platform$Cmd$none
             );
@@ -11612,7 +12513,7 @@
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { bl: $elm$core$Maybe$Nothing }
+              { bq: $elm$core$Maybe$Nothing }
             ),
             $elm$core$Platform$Cmd$none
           );
@@ -11621,9 +12522,9 @@
           var nextModel = _Utils_update(
             model,
             {
-              al: 0,
-              S: $elm$core$Maybe$Just(index),
-              aA: false
+              ao: 0,
+              V: $elm$core$Maybe$Just(index),
+              aE: false
             }
           );
           return _Utils_Tuple2(
@@ -11631,7 +12532,7 @@
             $elm$core$Platform$Cmd$batch(
               _List_fromArray(
                 [
-                  A2($author$project$Main$scrollThumbsToIndex, nextModel.z === 1, index),
+                  A2($author$project$Main$scrollThumbsToIndex, nextModel.D === 1, index),
                   $author$project$Main$sendPageViewPreview(nextModel)
                 ]
               )
@@ -11641,7 +12542,7 @@
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { aA: false }
+              { aE: false }
             ),
             $elm$core$Platform$Cmd$none
           );
@@ -11649,7 +12550,7 @@
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { L: $author$project$Model$ResourceLoading, aM: $author$project$Model$Loading }
+              { O: $author$project$Model$ResourceLoading, aR: $author$project$Model$Loading }
             ),
             $elm$core$Platform$Cmd$none
           );
@@ -11658,10 +12559,10 @@
           var nextModel = _Utils_update(
             model,
             {
-              al: 0,
-              S: $elm$core$Maybe$Just(index),
-              z: $author$project$Main$ensureSidebarVisible(model.z),
-              aA: false
+              ao: 0,
+              V: $elm$core$Maybe$Just(index),
+              D: $author$project$Main$ensureSidebarVisible(model.D),
+              aE: false
             }
           );
           return _Utils_Tuple2(
@@ -11670,22 +12571,18 @@
               _List_fromArray(
                 [
                   $author$project$Main$scrollToIndex(index),
-                  A2($author$project$Main$scrollThumbsToIndex, nextModel.z === 1, index),
+                  A2($author$project$Main$scrollThumbsToIndex, nextModel.D === 1, index),
                   $author$project$Main$sendPageViewPreview(nextModel)
                 ]
               )
             )
           );
         case 15:
-          var enabled = msg.a;
+          var toggle = msg.a;
+          var enabled = msg.b;
           var nextModel = A2(
             $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { cZ: enabled }
-              );
-            },
+            A2($author$project$Filters$applyFilterToggle, toggle, enabled),
             model
           );
           return _Utils_Tuple2(
@@ -11693,191 +12590,72 @@
             $author$project$Main$sendPageViewPreview(nextModel)
           );
         case 16:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dd: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 17:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { di: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 18:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dk: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 19:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dm: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 20:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dq: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 21:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { ez: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 22:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dt: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 23:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { du: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 24:
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { z: 3 }
+              { D: 3 }
             ),
             $elm$core$Platform$Cmd$none
           );
-        case 25:
+        case 17:
           var nextModel = _Utils_update(
             model,
             {
-              al: 0,
-              b7: true,
-              z: $author$project$Main$ensureSidebarVisible(model.z)
+              ao: 0,
+              ct: true,
+              cu: true,
+              D: $author$project$Main$ensureSidebarVisible(model.D)
             }
           );
           return _Utils_Tuple2(
             nextModel,
             $author$project$Main$sendPageViewPreview(nextModel)
           );
-        case 26:
+        case 18:
           var nextModel = _Utils_update(
             model,
-            { dJ: $author$project$Filters$resetFilters, b6: false, al: 0, b7: false }
+            { el: $author$project$Filters$resetFilters, cs: false, ao: 0, ct: false }
           );
           return _Utils_Tuple2(nextModel, $elm$core$Platform$Cmd$none);
-        case 27:
+        case 19:
           return _Utils_Tuple2(
             model,
             $author$project$Main$saveFilteredImage(0)
           );
-        case 28:
+        case 20:
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { b6: !model.b6 }
+              { cs: !model.cs }
             ),
             $elm$core$Platform$Cmd$none
           );
-        case 29:
+        case 21:
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { cH: true }
+              { cu: !model.cu }
             ),
             $elm$core$Platform$Cmd$none
           );
-        case 30:
+        case 22:
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { cH: false }
+              { dr: true }
             ),
             $elm$core$Platform$Cmd$none
           );
-        case 31:
-          var _v20 = model.S;
+        case 23:
+          return _Utils_Tuple2(
+            _Utils_update(
+              model,
+              { dr: false }
+            ),
+            $elm$core$Platform$Cmd$none
+          );
+        case 24:
+          var _v20 = model.V;
           if (!_v20.$) {
             var index = _v20.a;
             if (index > 0) {
@@ -11885,9 +12663,9 @@
               var nextModel = _Utils_update(
                 model,
                 {
-                  al: 0,
-                  S: $elm$core$Maybe$Just(nextIndex),
-                  aA: false
+                  ao: 0,
+                  V: $elm$core$Maybe$Just(nextIndex),
+                  aE: false
                 }
               );
               return _Utils_Tuple2(
@@ -11896,7 +12674,7 @@
                   _List_fromArray(
                     [
                       $author$project$Main$scrollToIndex(nextIndex),
-                      A2($author$project$Main$scrollThumbsToIndex, nextModel.z === 1, nextIndex),
+                      A2($author$project$Main$scrollThumbsToIndex, nextModel.D === 1, nextIndex),
                       $author$project$Main$sendPageViewPreview(nextModel)
                     ]
                   )
@@ -11908,19 +12686,19 @@
           } else {
             return _Utils_Tuple2(model, $elm$core$Platform$Cmd$none);
           }
-        case 32:
-          var _v21 = model.S;
+        case 25:
+          var _v21 = model.V;
           if (!_v21.$) {
             var index = _v21.a;
-            var lastIndex = $elm$core$List$length(model.b8) - 1;
+            var lastIndex = $elm$core$List$length(model.dA) - 1;
             if (_Utils_cmp(index, lastIndex) < 0) {
               var nextIndex = index + 1;
               var nextModel = _Utils_update(
                 model,
                 {
-                  al: 0,
-                  S: $elm$core$Maybe$Just(nextIndex),
-                  aA: false
+                  ao: 0,
+                  V: $elm$core$Maybe$Just(nextIndex),
+                  aE: false
                 }
               );
               return _Utils_Tuple2(
@@ -11929,7 +12707,7 @@
                   _List_fromArray(
                     [
                       $author$project$Main$scrollToIndex(nextIndex),
-                      A2($author$project$Main$scrollThumbsToIndex, nextModel.z === 1, nextIndex),
+                      A2($author$project$Main$scrollThumbsToIndex, nextModel.D === 1, nextIndex),
                       $author$project$Main$sendPageViewPreview(nextModel)
                     ]
                   )
@@ -11941,16 +12719,16 @@
           } else {
             return _Utils_Tuple2(model, $elm$core$Platform$Cmd$none);
           }
-        case 33:
-          var nextFullscreen = !model.bU;
+        case 26:
+          var nextFullscreen = !model.b9;
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { bU: nextFullscreen }
+              { b9: nextFullscreen }
             ),
             $author$project$Main$setFullscreen(nextFullscreen)
           );
-        case 34:
+        case 27:
           var rangeId = msg.a;
           var maybeIndex = msg.b;
           var scrollCmd = (function() {
@@ -11964,18 +12742,18 @@
           var nextModel = _Utils_update(
             model,
             {
-              by: maybeIndex,
-              S: (function() {
+              bD: maybeIndex,
+              V: (function() {
                 if (!maybeIndex.$) {
                   var index2 = maybeIndex.a;
                   return $elm$core$Maybe$Just(index2);
                 } else {
-                  return model.S;
+                  return model.V;
                 }
               })(),
-              eS: $elm$core$Maybe$Just(rangeId),
-              z: $author$project$Main$ensureSidebarVisible(model.z),
-              aA: true
+              fa: $elm$core$Maybe$Just(rangeId),
+              D: $author$project$Main$ensureSidebarVisible(model.D),
+              aE: true
             }
           );
           return _Utils_Tuple2(
@@ -11989,175 +12767,63 @@
               )
             )
           );
-        case 35:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dP: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 36:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dK: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 37:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dT: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 38:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dX: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 39:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { d3: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 40:
+        case 28:
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { z: 2 }
+              { D: 2 }
             ),
             $elm$core$Platform$Cmd$none
           );
-        case 41:
-          return !model.z ? _Utils_Tuple2(
+        case 29:
+          return _Utils_Tuple2(
             _Utils_update(
               model,
-              { z: 1 }
+              { dc: 0 }
+            ),
+            $elm$core$Platform$Cmd$none
+          );
+        case 30:
+          return _Utils_Tuple2(
+            _Utils_update(
+              model,
+              { dc: 1 }
+            ),
+            $elm$core$Platform$Cmd$none
+          );
+        case 31:
+          return !model.D ? _Utils_Tuple2(
+            _Utils_update(
+              model,
+              { D: 1 }
             ),
             $elm$core$Platform$Cmd$none
           ) : _Utils_Tuple2(
             _Utils_update(
               model,
-              { z: 0 }
+              { D: 0 }
             ),
             $elm$core$Platform$Cmd$none
           );
-        case 42:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { ed: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 43:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { el: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 44:
-          var _v24 = model.bI;
+        case 32:
+          var _v24 = model.bN;
           if (!_v24) {
             return _Utils_Tuple2(model, $elm$core$Platform$Cmd$none);
           } else {
-            var nextShift = !model.bB;
+            var nextShift = !model.bG;
             return _Utils_Tuple2(
               _Utils_update(
                 model,
-                { bB: nextShift }
+                { bG: nextShift }
               ),
               $author$project$Main$layoutModeUpdated(
                 A2($author$project$Main$layoutModeToString, 1, nextShift)
               )
             );
           }
-        case 45:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { eO: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 46:
+        case 33:
           var thumbCmd = (function() {
-            var _v26 = _Utils_Tuple2(model.by, model.S);
+            var _v26 = _Utils_Tuple2(model.bD, model.V);
             if (!_v26.a.$) {
               var index2 = _v26.a.a;
               return A2($author$project$Main$scrollThumbsToIndex, true, index2);
@@ -12173,10 +12839,10 @@
           })();
           var nextModel = _Utils_update(
             model,
-            { z: 1 }
+            { D: 1 }
           );
           var nextInstant = (function() {
-            var _v25 = model.by;
+            var _v25 = model.bD;
             if (!_v25.$) {
               return true;
             } else {
@@ -12186,29 +12852,13 @@
           return _Utils_Tuple2(
             _Utils_update(
               nextModel,
-              { by: $elm$core$Maybe$Nothing, aA: nextInstant }
+              { bD: $elm$core$Maybe$Nothing, aE: nextInstant }
             ),
             thumbCmd
           );
-        case 47:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { e3: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 48:
+        case 34:
           var nextMode = (function() {
-            var _v28 = model.bI;
+            var _v28 = model.bN;
             if (!_v28) {
               return 1;
             } else {
@@ -12218,663 +12868,113 @@
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { bI: nextMode }
+              { bN: nextMode }
             ),
             $author$project$Main$layoutModeUpdated(
-              A2($author$project$Main$layoutModeToString, nextMode, model.bB)
+              A2($author$project$Main$layoutModeToString, nextMode, model.bG)
             )
           );
-        case 49:
-          var enabled = msg.a;
+        case 35:
+          var intFilter = msg.a;
+          var raw = msg.b;
           var nextModel = A2(
             $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { fc: enabled }
-              );
-            },
+            A2($author$project$Filters$applyIntFilter, intFilter, raw),
             model
           );
           return _Utils_Tuple2(
             nextModel,
             $author$project$Main$sendPageViewPreview(nextModel)
           );
-        case 50:
-          var enabled = msg.a;
+        case 36:
+          var floatFilter = msg.a;
+          var raw = msg.b;
           var nextModel = A2(
             $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { ff: enabled }
-              );
-            },
+            A2($author$project$Filters$applyFloatFilter, floatFilter, raw),
             model
           );
           return _Utils_Tuple2(
             nextModel,
             $author$project$Main$sendPageViewPreview(nextModel)
           );
-        case 51:
-          var raw = msg.a;
-          var nextOffset = A4(
-            $author$project$Main$parseIntClamp,
-            (function($) {
-              return $.c_;
-            })(model.dJ),
-            -50,
-            50,
-            raw
-          );
+        case 37:
+          var stringFilter = msg.a;
+          var raw = msg.b;
           var nextModel = A2(
             $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { c_: nextOffset }
-              );
-            },
+            A2($author$project$Filters$applyStringFilter, stringFilter, raw),
             model
           );
           return _Utils_Tuple2(
             nextModel,
             $author$project$Main$sendPageViewPreview(nextModel)
           );
-        case 52:
-          var raw = msg.a;
-          var parsed = $elm$core$String$toInt(raw);
-          var nextWindow = (function() {
-            if (!parsed.$) {
-              var value = parsed.a;
-              var clamped = A3($elm$core$Basics$clamp, 3, 51, value);
-              return !A2($elm$core$Basics$modBy, 2, clamped) ? clamped + 1 : clamped;
-            } else {
-              return (function($) {
-                return $.c$;
-              })(model.dJ);
-            }
-          })();
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { c$: nextWindow }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 53:
-          var raw = msg.a;
-          var nextBrightness = A4($author$project$Main$parseIntClamp, model.dJ.dc, -255, 255, raw);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dc: nextBrightness }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 54:
-          var raw = msg.a;
-          var nextBlue = A4($author$project$Main$parseIntClamp, model.dJ.dh, -100, 100, raw);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dh: nextBlue }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 55:
-          var raw = msg.a;
-          var nextGreen = A4($author$project$Main$parseIntClamp, model.dJ.dj, -100, 100, raw);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dj: nextGreen }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 56:
-          var raw = msg.a;
-          var nextRed = A4($author$project$Main$parseIntClamp, model.dJ.dl, -100, 100, raw);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dl: nextRed }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 57:
-          var raw = msg.a;
-          var nextCenter = A4(
-            $author$project$Main$parseIntClamp,
-            (function($) {
-              return $.dp;
-            })(model.dJ),
-            0,
-            255,
-            raw
-          );
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dp: nextCenter }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 58:
-          var preset = msg.a;
-          var nextPreset = A2(
-            $elm$core$List$member,
-            preset,
-            _List_fromArray(
-              ["gray", "hot", "cool"]
-            )
-          ) ? preset : (function($) {
-            return $.dr;
-          })(model.dJ);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dr: nextPreset }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 59:
-          var mode = msg.a;
-          var nextMode = A2(
-            $elm$core$List$member,
-            mode,
-            _List_fromArray(
-              ["rg", "gb", "rb", "luma", "cmy", "heat"]
-            )
-          ) ? mode : (function($) {
-            return $.eB;
-          })(model.dJ);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { eB: nextMode }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 60:
-          var enabled = msg.a;
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { ep: enabled }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 61:
-          var mode = msg.a;
-          var nextMode = A2(
-            $elm$core$List$member,
-            mode,
-            _List_fromArray(
-              ["pca-rgb", "pca1", "pca2", "pca3"]
-            )
-          ) ? mode : (function($) {
-            return $.eq;
-          })(model.dJ);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { eq: nextMode }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 62:
-          var raw = msg.a;
-          var nextRed = A4(
-            $author$project$Main$parseFloatClamp,
-            (function($) {
-              return $.eC;
-            })(model.dJ),
-            0,
-            2,
-            raw
-          );
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { eC: nextRed }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 63:
-          var raw = msg.a;
-          var nextGreen = A4(
-            $author$project$Main$parseFloatClamp,
-            (function($) {
-              return $.eA;
-            })(model.dJ),
-            0,
-            2,
-            raw
-          );
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { eA: nextGreen }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 64:
-          var raw = msg.a;
-          var nextBlue = A4(
-            $author$project$Main$parseFloatClamp,
-            (function($) {
-              return $.ey;
-            })(model.dJ),
-            0,
-            2,
-            raw
-          );
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { ey: nextBlue }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 65:
-          var preset = msg.a;
-          var nextPreset = A2(
-            $elm$core$List$member,
-            preset,
-            _List_fromArray(
-              ["sharpen", "blur", "edge", "emboss"]
-            )
-          ) ? preset : (function($) {
-            return $.dv;
-          })(model.dJ);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dv: nextPreset }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 66:
-          var raw = msg.a;
-          var nextContrast = A4($author$project$Main$parseFloatClamp, model.dJ.ds, 0, 4, raw);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { ds: nextContrast }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 67:
-          var raw = msg.a;
-          var nextGamma = A4($author$project$Main$parseFloatClamp, model.dJ.dO, 0.1, 4, raw);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dO: nextGamma }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 68:
-          var raw = msg.a;
-          var nextHue = A4($author$project$Main$parseIntClamp, model.dJ.dW, -100, 100, raw);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { dW: nextHue }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 69:
-          var raw = msg.a;
-          var parsed = $elm$core$String$toInt(raw);
-          var nextKernel = (function() {
-            if (!parsed.$) {
-              var value = parsed.a;
-              return value === 3 || (value === 5 || value === 7) ? value : (function($) {
-                return $.ee;
-              })(model.dJ);
-            } else {
-              return (function($) {
-                return $.ee;
-              })(model.dJ);
-            }
-          })();
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { ee: nextKernel }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 70:
-          var op = msg.a;
-          var nextOp = op === "erode" || op === "dilate" ? op : (function($) {
-            return $.ef;
-          })(model.dJ);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { ef: nextOp }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 71:
-          var raw = msg.a;
-          var nextStrength = A4(
-            $author$project$Main$parseFloatClamp,
-            (function($) {
-              return $.em;
-            })(model.dJ),
-            0,
-            2,
-            raw
-          );
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { em: nextStrength }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 72:
-          var raw = msg.a;
-          var nextRotation = A4($author$project$Main$parseIntClamp, model.dJ.eL, -180, 180, raw);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { eL: nextRotation }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 73:
-          var raw = msg.a;
-          var nextSaturation = A4($author$project$Main$parseIntClamp, model.dJ.eN, -100, 100, raw);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { eN: nextSaturation }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 74:
-          var raw = msg.a;
-          var nextThreshold = A4($author$project$Main$parseIntClamp, model.dJ.e2, 0, 255, raw);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { e2: nextThreshold }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 75:
-          var raw = msg.a;
-          var nextAmount = A4(
-            $author$project$Main$parseFloatClamp,
-            (function($) {
-              return $.fb;
-            })(model.dJ),
-            0,
-            3,
-            raw
-          );
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { fb: nextAmount }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 76:
-          var raw = msg.a;
-          var nextVibrance = A4($author$project$Main$parseIntClamp, model.dJ.fe, -100, 100, raw);
-          var nextModel = A2(
-            $author$project$Filters$updateFilters,
-            function(filters) {
-              return _Utils_update(
-                filters,
-                { fe: nextVibrance }
-              );
-            },
-            model
-          );
-          return _Utils_Tuple2(
-            nextModel,
-            $author$project$Main$sendPageViewPreview(nextModel)
-          );
-        case 77:
+        case 38:
           var isLoading = msg.a;
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { au: isLoading }
+              { ax: isLoading }
             ),
             $elm$core$Platform$Cmd$none
           );
-        case 78:
+        case 39:
           var clientX = msg.a;
-          var _v31 = model.bC;
-          if (!_v31.$) {
-            var drag = _v31.a;
-            var delta = drag.cj - clientX;
-            var nextWidth = A3($elm$core$Basics$clamp, 220, 520, drag.ci + delta);
+          var _v29 = model.bH;
+          if (!_v29.$) {
+            var drag = _v29.a;
+            var delta = drag.cM - clientX;
+            var nextWidth = A3($elm$core$Basics$clamp, 220, 520, drag.cL + delta);
             return _Utils_Tuple2(
               _Utils_update(
                 model,
-                { cS: nextWidth }
+                { dJ: nextWidth }
               ),
               $elm$core$Platform$Cmd$none
             );
           } else {
             return _Utils_Tuple2(model, $elm$core$Platform$Cmd$none);
           }
-        case 79:
+        case 40:
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { bC: $elm$core$Maybe$Nothing }
+              { bH: $elm$core$Maybe$Nothing }
             ),
             $elm$core$Platform$Cmd$none
           );
-        case 80:
+        case 41:
           var clientX = msg.a;
           return _Utils_Tuple2(
             _Utils_update(
               model,
               {
-                bC: $elm$core$Maybe$Just(
-                  { ci: model.cS, cj: clientX }
+                bH: $elm$core$Maybe$Just(
+                  { cL: model.dJ, cM: clientX }
                 )
               }
             ),
             $elm$core$Platform$Cmd$none
           );
-        case 81:
+        case 42:
           var zoom = msg.a;
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { fk: zoom }
+              { fy: zoom }
             ),
             $elm$core$Platform$Cmd$none
           );
-        case 82:
-          return A2($author$project$Main$updateZoom, model, $author$project$Config$zoomInFactor);
-        case 83:
-          return A2($author$project$Main$updateZoom, model, $author$project$Config$zoomOutFactor);
-        case 84:
+        case 43:
+          return A2($author$project$Main$updateZoom, model, $author$project$Main$zoomInFactor);
+        case 44:
+          return A2($author$project$Main$updateZoom, model, $author$project$Main$zoomOutFactor);
+        case 45:
           var index = msg.a;
           var nextModel = _Utils_update(
             model,
-            { al: index }
+            { ao: index }
           );
           return _Utils_Tuple2(
             nextModel,
@@ -12882,11 +12982,11 @@
           );
         default:
           var groupId = msg.a;
-          var nextExpanded = A2($elm$core$Set$member, groupId, model.bp) ? A2($elm$core$Set$remove, groupId, model.bp) : A2($elm$core$Set$insert, groupId, model.bp);
+          var nextExpanded = A2($elm$core$Set$member, groupId, model.bu) ? A2($elm$core$Set$remove, groupId, model.bu) : A2($elm$core$Set$insert, groupId, model.bu);
           return _Utils_Tuple2(
             _Utils_update(
               model,
-              { bp: nextExpanded }
+              { bu: nextExpanded }
             ),
             $elm$core$Platform$Cmd$none
           );
@@ -12899,10 +12999,10 @@
   var $rtfeldman$elm_css$Css$Media$all = $rtfeldman$elm_css$Css$Structure$AllQuery;
   var $rtfeldman$elm_css$Css$Media$feature = F2(
     function(key, _v0) {
-      var value = _v0.gW;
+      var value = _v0.g8;
       return {
-        dH: key,
-        gW: $elm$core$Maybe$Just(value)
+        ej: key,
+        g8: $elm$core$Maybe$Just(value)
       };
     }
   );
@@ -12919,31 +13019,31 @@
   );
   var $rtfeldman$elm_css$Css$prop1 = F2(
     function(key, arg) {
-      return A2($rtfeldman$elm_css$Css$property, key, arg.gW);
+      return A2($rtfeldman$elm_css$Css$property, key, arg.g8);
     }
   );
   var $rtfeldman$elm_css$Css$padding = $rtfeldman$elm_css$Css$prop1("padding");
   var $rtfeldman$elm_css$Css$Internal$lengthConverter = F3(
     function(units, unitLabel, numericValue) {
       return {
-        cY: 0,
-        de: 0,
-        aZ: 0,
-        J: 0,
-        w: 0,
+        dS: 0,
+        d3: 0,
         a1: 0,
-        av: 0,
-        a2: 0,
-        a3: 0,
-        aI: 0,
-        aJ: 0,
-        ai: 0,
+        M: 0,
+        z: 0,
         a4: 0,
-        ay: numericValue,
-        a9: 0,
-        bc: unitLabel,
-        bH: units,
-        gW: _Utils_ap(
+        ay: 0,
+        a5: 0,
+        a6: 0,
+        aN: 0,
+        aO: 0,
+        al: 0,
+        a7: 0,
+        aB: numericValue,
+        bc: 0,
+        bf: unitLabel,
+        bM: units,
+        g8: _Utils_ap(
           $elm$core$String$fromFloat(numericValue),
           unitLabel
         )
@@ -13059,10 +13159,10 @@
       fn($rtfeldman$elm_css$Css$Internal$lengthForOverloadedProperty)
     );
   };
-  var $rtfeldman$elm_css$Css$row = { cC: 0, bq: 0, gW: "row" };
+  var $rtfeldman$elm_css$Css$row = { dh: 0, bv: 0, g8: "row" };
   var $rtfeldman$elm_css$Css$column = _Utils_update(
     $rtfeldman$elm_css$Css$row,
-    { gW: "column" }
+    { g8: "column" }
   );
   var $rtfeldman$elm_css$Css$displayFlex = A2($rtfeldman$elm_css$Css$property, "display", "flex");
   var $rtfeldman$elm_css$Css$flexDirection = $rtfeldman$elm_css$Css$prop1("flex-direction");
@@ -13099,15 +13199,15 @@
   var $rtfeldman$elm_css$Css$minHeight = $rtfeldman$elm_css$Css$prop1("min-height");
   var $rtfeldman$elm_css$Css$num = function(val) {
     return {
-      aJ: 0,
-      ai: 0,
-      a4: 0,
-      bw: 0,
-      b2: 0,
-      ay: val,
-      bc: "",
-      bH: 0,
-      gW: $elm$core$String$fromFloat(val)
+      aO: 0,
+      al: 0,
+      a7: 0,
+      bB: 0,
+      co: 0,
+      aB: val,
+      bf: "",
+      bM: 0,
+      g8: $elm$core$String$fromFloat(val)
     };
   };
   var $author$project$Styles$fullscreenBody = _List_fromArray(
@@ -13141,21 +13241,21 @@
   var $rtfeldman$elm_css$Css$center = $rtfeldman$elm_css$Css$prop1("center");
   var $rtfeldman$elm_css$Css$fontSize = $rtfeldman$elm_css$Css$prop1("font-size");
   var $rtfeldman$elm_css$Css$fontWeight = function(_v0) {
-    var value = _v0.gW;
+    var value = _v0.g8;
     return A2($rtfeldman$elm_css$Css$property, "font-weight", value);
   };
   var $rtfeldman$elm_css$Css$int = function(val) {
     return {
-      aF: 0,
-      bY: 0,
-      aJ: 0,
-      ai: 0,
-      bw: 0,
-      b2: 0,
-      ay: val,
-      bc: "",
-      bH: 0,
-      gW: $elm$core$String$fromInt(val)
+      aK: 0,
+      cf: 0,
+      aO: 0,
+      al: 0,
+      bB: 0,
+      co: 0,
+      aB: val,
+      bf: "",
+      bM: 0,
+      g8: $elm$core$String$fromInt(val)
     };
   };
   var $rtfeldman$elm_css$Css$marginBottom = $rtfeldman$elm_css$Css$prop1("margin-bottom");
@@ -13167,12 +13267,12 @@
   var $rtfeldman$elm_css$Css$rgba = F4(
     function(r, g, b, alpha) {
       return {
-        bi: alpha,
-        bk: b,
-        ag: 0,
-        bt: g,
-        bA: r,
-        gW: A2(
+        bm: alpha,
+        bo: b,
+        ak: 0,
+        by: g,
+        bF: r,
+        g8: A2(
           $rtfeldman$elm_css$Css$cssFunction,
           "rgba",
           _Utils_ap(
@@ -13194,31 +13294,31 @@
     }
   );
   var $author$project$Theme$theme = {
-    bM: A4($rtfeldman$elm_css$Css$rgba, 90, 107, 255, 1),
-    ct: A4($rtfeldman$elm_css$Css$rgba, 154, 164, 255, 1),
-    af: A4($rtfeldman$elm_css$Css$rgba, 217, 212, 206, 1),
-    fz: A4($rtfeldman$elm_css$Css$rgba, 211, 47, 47, 1),
-    ar: A4($rtfeldman$elm_css$Css$rgba, 28, 29, 34, 1),
-    ah: A4($rtfeldman$elm_css$Css$rgba, 44, 45, 51, 1),
-    V: $rtfeldman$elm_css$Css$px(18),
-    br: $rtfeldman$elm_css$Css$px(14),
-    a_: $rtfeldman$elm_css$Css$px(12),
-    dM: $rtfeldman$elm_css$Css$px(24),
-    dN: $rtfeldman$elm_css$Css$px(10),
-    gh: A4($rtfeldman$elm_css$Css$rgba, 16, 17, 20, 0.6),
-    bx: A4($rtfeldman$elm_css$Css$rgba, 247, 245, 241, 1),
-    gE: A4($rtfeldman$elm_css$Css$rgba, 0, 0, 0, 0.15),
-    gF: A4($rtfeldman$elm_css$Css$rgba, 154, 164, 255, 0.35),
-    gG: A4($rtfeldman$elm_css$Css$rgba, 0, 0, 0, 0.25),
-    an: A4($rtfeldman$elm_css$Css$rgba, 230, 225, 220, 1),
-    A: A4($rtfeldman$elm_css$Css$rgba, 92, 90, 85, 1),
-    gO: A4($rtfeldman$elm_css$Css$rgba, 255, 255, 255, 0.7),
-    aO: A4($rtfeldman$elm_css$Css$rgba, 27, 27, 27, 1),
-    ao: A4($rtfeldman$elm_css$Css$rgba, 255, 255, 255, 1)
+    bi: A4($rtfeldman$elm_css$Css$rgba, 90, 107, 255, 1),
+    cZ: A4($rtfeldman$elm_css$Css$rgba, 154, 164, 255, 1),
+    X: A4($rtfeldman$elm_css$Css$rgba, 217, 212, 206, 1),
+    fN: A4($rtfeldman$elm_css$Css$rgba, 211, 47, 47, 1),
+    at: A4($rtfeldman$elm_css$Css$rgba, 28, 29, 34, 1),
+    au: A4($rtfeldman$elm_css$Css$rgba, 44, 45, 51, 1),
+    Z: $rtfeldman$elm_css$Css$px(16),
+    bw: $rtfeldman$elm_css$Css$px(12),
+    aJ: $rtfeldman$elm_css$Css$px(11),
+    en: $rtfeldman$elm_css$Css$px(20),
+    eo: $rtfeldman$elm_css$Css$px(10),
+    gv: A4($rtfeldman$elm_css$Css$rgba, 16, 17, 20, 0.6),
+    bC: A4($rtfeldman$elm_css$Css$rgba, 247, 245, 241, 1),
+    gS: A4($rtfeldman$elm_css$Css$rgba, 0, 0, 0, 0.15),
+    gT: A4($rtfeldman$elm_css$Css$rgba, 154, 164, 255, 0.35),
+    gU: A4($rtfeldman$elm_css$Css$rgba, 0, 0, 0, 0.25),
+    aq: A4($rtfeldman$elm_css$Css$rgba, 230, 225, 220, 1),
+    B: A4($rtfeldman$elm_css$Css$rgba, 92, 90, 85, 1),
+    g0: A4($rtfeldman$elm_css$Css$rgba, 255, 255, 255, 0.7),
+    aD: A4($rtfeldman$elm_css$Css$rgba, 27, 27, 27, 1),
+    aa: A4($rtfeldman$elm_css$Css$rgba, 255, 255, 255, 1)
   };
   var $author$project$Styles$appHeader = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.V),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.Z),
       $rtfeldman$elm_css$Css$fontWeight(
         $rtfeldman$elm_css$Css$int(600)
       ),
@@ -13321,8 +13421,8 @@
           );
         case 6:
           var record = declaration.a;
-          return $elm$core$String$isEmpty(record.fA) ? _Utils_Tuple2(keyframesByName, declarations) : _Utils_Tuple2(
-            A3($elm$core$Dict$insert, record.f4, record.fA, keyframesByName),
+          return $elm$core$String$isEmpty(record.fO) ? _Utils_Tuple2(keyframesByName, declarations) : _Utils_Tuple2(
+            A3($elm$core$Dict$insert, record.gi, record.fO, keyframesByName),
             declarations
           );
         case 7:
@@ -13366,7 +13466,7 @@
             var name = _v0.a;
             var decl = _v0.b;
             return $rtfeldman$elm_css$Css$Structure$Keyframes(
-              { fA: decl, f4: name }
+              { fO: decl, gi: name }
             );
           },
           $elm$core$Dict$toList(keyframesByName)
@@ -13387,15 +13487,15 @@
     return A2($rtfeldman$elm_css$Css$Structure$withKeyframeDeclarations, keyframesByName, compactedDeclarations);
   };
   var $rtfeldman$elm_css$Css$Structure$compactStylesheet = function(_v0) {
-    var charset = _v0.$7;
-    var imports = _v0.d_;
-    var namespaces = _v0.eg;
-    var declarations = _v0.fB;
+    var charset = _v0.d7;
+    var imports = _v0.ex;
+    var namespaces = _v0.eM;
+    var declarations = _v0.fP;
     return {
-      $7: charset,
-      fB: $rtfeldman$elm_css$Css$Structure$compactDeclarations(declarations),
-      d_: imports,
-      eg: namespaces
+      d7: charset,
+      fP: $rtfeldman$elm_css$Css$Structure$compactDeclarations(declarations),
+      ex: imports,
+      eM: namespaces
     };
   };
   var $rtfeldman$elm_css$Css$Structure$Output$charsetToString = function(charset) {
@@ -13441,13 +13541,13 @@
     }
   );
   var $rtfeldman$elm_css$Css$Structure$Output$mediaExpressionToString = function(expression) {
-    return "(" + (expression.dH + (A2(
+    return "(" + (expression.ej + (A2(
       $elm$core$Maybe$withDefault,
       "",
       A2(
         $elm$core$Maybe$map,
         $elm$core$Basics$append(": "),
-        expression.gW
+        expression.g8
       )
     ) + ")"));
   };
@@ -13634,8 +13734,8 @@
       case 5:
         return "TODO";
       case 6:
-        var name = decl.a.f4;
-        var declaration = decl.a.fA;
+        var name = decl.a.gi;
+        var declaration = decl.a.fO;
         return "@keyframes " + (name + ("{" + (declaration + "}")));
       case 7:
         return "TODO";
@@ -13646,10 +13746,10 @@
     }
   };
   var $rtfeldman$elm_css$Css$Structure$Output$prettyPrint = function(_v0) {
-    var charset = _v0.$7;
-    var imports = _v0.d_;
-    var namespaces = _v0.eg;
-    var declarations = _v0.fB;
+    var charset = _v0.d7;
+    var imports = _v0.ex;
+    var namespaces = _v0.eM;
+    var declarations = _v0.fP;
     return $rtfeldman$elm_css$Css$Structure$Output$charsetToString(charset) + (A3($rtfeldman$elm_css$Css$String$mapJoin, $rtfeldman$elm_css$Css$Structure$Output$importToString, "\n", imports) + (A3($rtfeldman$elm_css$Css$String$mapJoin, $rtfeldman$elm_css$Css$Structure$Output$namespaceToString, "\n", namespaces) + (A3($rtfeldman$elm_css$Css$String$mapJoin, $rtfeldman$elm_css$Css$Structure$Output$prettyPrintDeclaration, "\n", declarations) + "")));
   };
   var $rtfeldman$elm_css$Css$Structure$CounterStyle = function(a) {
@@ -14669,7 +14769,7 @@
               _List_fromArray(
                 [
                   $rtfeldman$elm_css$Css$Structure$Keyframes(
-                    { fA: str, f4: name }
+                    { fO: str, gi: name }
                   )
                 ]
               )
@@ -14827,14 +14927,14 @@
     }
   };
   var $rtfeldman$elm_css$Css$Preprocess$Resolve$toStructure = function(_v0) {
-    var charset = _v0.$7;
-    var imports = _v0.d_;
-    var namespaces = _v0.eg;
-    var snippets = _v0.eW;
+    var charset = _v0.d7;
+    var imports = _v0.ex;
+    var namespaces = _v0.eM;
+    var snippets = _v0.fe;
     var declarations = $rtfeldman$elm_css$Css$Preprocess$Resolve$extract(
       A2($elm$core$List$concatMap, $rtfeldman$elm_css$Css$Preprocess$unwrapSnippet, snippets)
     );
-    return { $7: charset, fB: declarations, d_: imports, eg: namespaces };
+    return { d7: charset, fP: declarations, ex: imports, eM: namespaces };
   };
   var $rtfeldman$elm_css$Css$Preprocess$Resolve$compile = function(sheet) {
     return $rtfeldman$elm_css$Css$Structure$Output$prettyPrint(
@@ -14864,7 +14964,7 @@
     }
   );
   var $rtfeldman$elm_css$Css$Preprocess$stylesheet = function(snippets) {
-    return { $7: $elm$core$Maybe$Nothing, d_: _List_Nil, eg: _List_Nil, eW: snippets };
+    return { d7: $elm$core$Maybe$Nothing, ex: _List_Nil, eM: _List_Nil, fe: snippets };
   };
   var $rtfeldman$elm_css$Css$Structure$ClassSelector = function(a) {
     return { $: 0, a };
@@ -14907,7 +15007,7 @@
   var $rtfeldman$elm_css$Html$Styled$node = $rtfeldman$elm_css$VirtualDom$Styled$node;
   var $rtfeldman$elm_css$Html$Styled$div = $rtfeldman$elm_css$Html$Styled$node("div");
   var $rtfeldman$elm_css$Css$backgroundColor = function(c) {
-    return A2($rtfeldman$elm_css$Css$property, "background-color", c.gW);
+    return A2($rtfeldman$elm_css$Css$property, "background-color", c.g8);
   };
   var $rtfeldman$elm_css$Css$Global$typeSelector = F2(
     function(selectorStr, styles) {
@@ -14924,7 +15024,7 @@
   );
   var $rtfeldman$elm_css$Css$Global$body = $rtfeldman$elm_css$Css$Global$typeSelector("body");
   var $rtfeldman$elm_css$Css$color = function(c) {
-    return A2($rtfeldman$elm_css$Css$property, "color", c.gW);
+    return A2($rtfeldman$elm_css$Css$property, "color", c.g8);
   };
   var $rtfeldman$elm_css$Css$Global$everything = function(styles) {
     return A2(
@@ -15001,8 +15101,8 @@
                 $rtfeldman$elm_css$Css$px(0)
               ),
               A2($rtfeldman$elm_css$Css$property, "font-family", '"IBM Plex Sans", "Segoe UI", system-ui, sans-serif'),
-              $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.bx),
-              $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aO)
+              $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.bC),
+              $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aD)
             ]
           )
         )
@@ -15010,9 +15110,9 @@
     )
   );
   var $author$project$View$hasCollectionSidebar = function(model) {
-    var _v0 = model.L;
+    var _v0 = model.O;
     if (_v0.$ === 3) {
-      return model.bm;
+      return model.br;
     } else {
       return false;
     }
@@ -15046,19 +15146,19 @@
   );
   var $rtfeldman$elm_css$Css$prop3 = F4(
     function(key, argA, argB, argC) {
-      return A2($rtfeldman$elm_css$Css$property, key, argA.gW + (" " + (argB.gW + (" " + argC.gW))));
+      return A2($rtfeldman$elm_css$Css$property, key, argA.g8 + (" " + (argB.g8 + (" " + argC.g8))));
     }
   );
   var $rtfeldman$elm_css$Css$border3 = $rtfeldman$elm_css$Css$prop3("border");
   var $rtfeldman$elm_css$Css$prop4 = F5(
     function(key, argA, argB, argC, argD) {
-      return A2($rtfeldman$elm_css$Css$property, key, argA.gW + (" " + (argB.gW + (" " + (argC.gW + (" " + argD.gW))))));
+      return A2($rtfeldman$elm_css$Css$property, key, argA.g8 + (" " + (argB.g8 + (" " + (argC.g8 + (" " + argD.g8))))));
     }
   );
   var $rtfeldman$elm_css$Css$borderRadius4 = $rtfeldman$elm_css$Css$prop4("border-radius");
-  var $rtfeldman$elm_css$Css$hidden = { O: 0, a5: 0, gW: "hidden", bL: 0 };
+  var $rtfeldman$elm_css$Css$hidden = { R: 0, a8: 0, g8: "hidden", bQ: 0 };
   var $rtfeldman$elm_css$Css$overflow = $rtfeldman$elm_css$Css$prop1("overflow");
-  var $rtfeldman$elm_css$Css$solid = { O: 0, aN: 0, gW: "solid" };
+  var $rtfeldman$elm_css$Css$solid = { R: 0, aS: 0, g8: "solid" };
   var $author$project$Styles$canvas = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$height(
@@ -15067,7 +15167,7 @@
       $rtfeldman$elm_css$Css$width(
         $rtfeldman$elm_css$Css$pct(100)
       ),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.ar),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.at),
       A4(
         $rtfeldman$elm_css$Css$borderRadius4,
         $rtfeldman$elm_css$Css$px(6),
@@ -15080,7 +15180,7 @@
         $rtfeldman$elm_css$Css$border3,
         $rtfeldman$elm_css$Css$px(1),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.ah
+        $author$project$Theme$theme.au
       ),
       A2(
         $rtfeldman$elm_css$Css$Media$withMedia,
@@ -15129,7 +15229,7 @@
     ]
   );
   var $rtfeldman$elm_css$Css$position = $rtfeldman$elm_css$Css$prop1("position");
-  var $rtfeldman$elm_css$Css$relative = { bz: 0, gW: "relative" };
+  var $rtfeldman$elm_css$Css$relative = { bE: 0, g8: "relative" };
   var $author$project$Styles$canvasWrapper = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$position($rtfeldman$elm_css$Css$relative),
@@ -15188,7 +15288,7 @@
   );
   var $rtfeldman$elm_css$Css$boxShadow4 = $rtfeldman$elm_css$Css$prop4("box-shadow");
   var $rtfeldman$elm_css$Css$flexWrap = $rtfeldman$elm_css$Css$prop1("flex-wrap");
-  var $rtfeldman$elm_css$Css$wrap = { bq: 0, bT: 0, gW: "wrap" };
+  var $rtfeldman$elm_css$Css$wrap = { bv: 0, b8: 0, g8: "wrap" };
   var $author$project$Styles$throbber = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$width(
@@ -15200,7 +15300,7 @@
       $rtfeldman$elm_css$Css$padding(
         $rtfeldman$elm_css$Css$px(8)
       ),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.ao),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aa),
       $rtfeldman$elm_css$Css$borderRadius(
         $rtfeldman$elm_css$Css$px(8)
       ),
@@ -15209,7 +15309,7 @@
         $rtfeldman$elm_css$Css$px(0),
         $rtfeldman$elm_css$Css$px(8),
         $rtfeldman$elm_css$Css$px(16),
-        $author$project$Theme$theme.gE
+        $author$project$Theme$theme.gS
       ),
       $rtfeldman$elm_css$Css$displayFlex,
       $rtfeldman$elm_css$Css$flexWrap($rtfeldman$elm_css$Css$wrap)
@@ -15219,7 +15319,7 @@
     return { $: 5, a };
   };
   var $rtfeldman$elm_css$Css$animationName = function(arg) {
-    return arg.gW === "none" || (arg.gW === "inherit" || (arg.gW === "unset" || arg.gW === "initial")) ? A2($rtfeldman$elm_css$Css$prop1, "animation-name", arg) : $rtfeldman$elm_css$Css$Preprocess$WithKeyframes(arg.gW);
+    return arg.g8 === "none" || (arg.g8 === "inherit" || (arg.g8 === "unset" || arg.g8 === "initial")) ? A2($rtfeldman$elm_css$Css$prop1, "animation-name", arg) : $rtfeldman$elm_css$Css$Preprocess$WithKeyframes(arg.g8);
   };
   var $rtfeldman$elm_css$Css$Animations$custom = F2(
     function(name, value) {
@@ -15245,10 +15345,10 @@
     return A3($rtfeldman$elm_css$Css$String$mapJoin, $rtfeldman$elm_css$Css$Internal$printKeyframeSelector, "", tuples);
   };
   var $rtfeldman$elm_css$Css$Animations$keyframes = function(tuples) {
-    return $elm$core$List$isEmpty(tuples) ? { cG: 0, cK: 0, gW: "none" } : {
-      cG: 0,
-      cK: 0,
-      gW: $rtfeldman$elm_css$Css$Internal$compileKeyframes(tuples)
+    return $elm$core$List$isEmpty(tuples) ? { dq: 0, dv: 0, g8: "none" } : {
+      dq: 0,
+      dv: 0,
+      g8: $rtfeldman$elm_css$Css$Internal$compileKeyframes(tuples)
     };
   };
   var $author$project$Styles$cubeGridFrames = $rtfeldman$elm_css$Css$Animations$keyframes(
@@ -15298,7 +15398,7 @@
         $rtfeldman$elm_css$Css$height(
           $rtfeldman$elm_css$Css$px(16)
         ),
-        $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.bM),
+        $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.bi),
         $rtfeldman$elm_css$Css$animationName($author$project$Styles$cubeGridFrames),
         A2($rtfeldman$elm_css$Css$property, "animation-duration", "1.3s"),
         A2($rtfeldman$elm_css$Css$property, "animation-iteration-count", "infinite"),
@@ -15311,7 +15411,7 @@
       ]
     );
   };
-  var $rtfeldman$elm_css$Css$absolute = { bz: 0, gW: "absolute" };
+  var $rtfeldman$elm_css$Css$absolute = { bE: 0, g8: "absolute" };
   var $author$project$Styles$throbberOverlay = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$position($rtfeldman$elm_css$Css$absolute),
@@ -15407,12 +15507,12 @@
       $rtfeldman$elm_css$Css$displayFlex,
       $rtfeldman$elm_css$Css$alignItems($rtfeldman$elm_css$Css$center),
       $rtfeldman$elm_css$Css$justifyContent($rtfeldman$elm_css$Css$center),
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.dM),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.en),
       $rtfeldman$elm_css$Css$lineHeight(
         $rtfeldman$elm_css$Css$num(1)
       ),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.ao),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.A),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aa),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.B),
       A2($rtfeldman$elm_css$Css$property, "cursor", "ew-resize"),
       A2($rtfeldman$elm_css$Css$property, "user-select", "none"),
       A2($rtfeldman$elm_css$Css$property, "touch-action", "none"),
@@ -15421,7 +15521,7 @@
   );
   var $author$project$Styles$collectionResizer = $author$project$Styles$resizerBase;
   var $rtfeldman$elm_css$Css$display = $rtfeldman$elm_css$Css$prop1("display");
-  var $rtfeldman$elm_css$Css$none = { aT: 0, c8: 0, O: 0, d: 0, n: 0, fP: 0, d0: 0, cG: 0, a3: 0, aI: 0, ai: 0, f: 0, e: 0, cK: 0, b4: 0, gk: 0, ab: 0, ca: 0, gz: 0, a8: 0, aP: 0, T: 0, l: 0, gU: 0, gW: "none" };
+  var $rtfeldman$elm_css$Css$none = { aX: 0, d$: 0, R: 0, d: 0, o: 0, f1: 0, ez: 0, dq: 0, a6: 0, aN: 0, al: 0, h: 0, e: 0, dv: 0, cq: 0, gy: 0, ag: 0, cB: 0, gN: 0, bb: 0, aT: 0, W: 0, t: 0, g6: 0, g8: "none" };
   var $author$project$Styles$resizerHidden = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$display($rtfeldman$elm_css$Css$none)
@@ -15475,9 +15575,9 @@
   );
   var $author$project$View$CollectionExplorer$viewCollectionResizer = function(model) {
     var maybeResizer = (function() {
-      var _v0 = model.L;
+      var _v0 = model.O;
       if (_v0.$ === 3) {
-        var resizerStyles = model.bm ? $author$project$Styles$collectionResizer : _Utils_ap($author$project$Styles$collectionResizer, $author$project$Styles$collectionResizerHidden);
+        var resizerStyles = model.br ? $author$project$Styles$collectionResizer : _Utils_ap($author$project$Styles$collectionResizer, $author$project$Styles$collectionResizerHidden);
         return $elm$core$Maybe$Just(
           A2(
             $rtfeldman$elm_css$Html$Styled$div,
@@ -15508,7 +15608,7 @@
     })();
     return A2($author$project$View$Helpers$viewMaybe, $elm$core$Basics$identity, maybeResizer);
   };
-  var $rtfeldman$elm_css$Css$auto = { fm: 0, d: 0, aZ: 0, bY: 0, fV: 0, a1: 0, av: 0, ai: 0, a5: 0, ab: 0, ck: 0, ba: 0, T: 0, gW: "auto" };
+  var $rtfeldman$elm_css$Css$auto = { fA: 0, d: 0, a1: 0, cf: 0, f7: 0, a4: 0, ay: 0, al: 0, a8: 0, ag: 0, cN: 0, bd: 0, W: 0, g8: "auto" };
   var $rtfeldman$elm_css$Css$borderBottom3 = $rtfeldman$elm_css$Css$prop3("border-bottom");
   var $author$project$Styles$collectionHeader = _List_fromArray(
     [
@@ -15522,12 +15622,12 @@
         $rtfeldman$elm_css$Css$px(0),
         $rtfeldman$elm_css$Css$px(0)
       ),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.an),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aq),
       A3(
         $rtfeldman$elm_css$Css$borderBottom3,
         $rtfeldman$elm_css$Css$px(1),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.af
+        $author$project$Theme$theme.X
       )
     ]
   );
@@ -15542,7 +15642,7 @@
         $rtfeldman$elm_css$Css$border3,
         $rtfeldman$elm_css$Css$px(1),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.ah
+        $author$project$Theme$theme.au
       ),
       A4(
         $rtfeldman$elm_css$Css$borderRadius4,
@@ -15551,7 +15651,7 @@
         $rtfeldman$elm_css$Css$px(0),
         $rtfeldman$elm_css$Css$px(6)
       ),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.bx),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.bC),
       $rtfeldman$elm_css$Css$overflow($rtfeldman$elm_css$Css$hidden)
     ]
   );
@@ -15569,8 +15669,8 @@
   var $author$project$Styles$collectionPanelHidden = $author$project$Styles$panelHidden;
   var $author$project$Styles$collectionSummary = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.br),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.bw),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B),
       $rtfeldman$elm_css$Css$lineHeight(
         $rtfeldman$elm_css$Css$num(1.4)
       )
@@ -15578,11 +15678,11 @@
   );
   var $author$project$Styles$sectionTitle = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.V),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.Z),
       $rtfeldman$elm_css$Css$fontWeight(
         $rtfeldman$elm_css$Css$int(600)
       ),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A)
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B)
     ]
   );
   var $author$project$Styles$collectionTitle = _Utils_ap(
@@ -15604,7 +15704,7 @@
       $rtfeldman$elm_css$Css$minHeight(
         $rtfeldman$elm_css$Css$px(0)
       ),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.bx),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.bC),
       $rtfeldman$elm_css$Css$position($rtfeldman$elm_css$Css$relative),
       $rtfeldman$elm_css$Css$overflow($rtfeldman$elm_css$Css$hidden)
     ]
@@ -15681,11 +15781,11 @@
   var $rtfeldman$elm_css$Css$left = $rtfeldman$elm_css$Css$prop1("left");
   var $rtfeldman$elm_css$Css$prop2 = F3(
     function(key, argA, argB) {
-      return A2($rtfeldman$elm_css$Css$property, key, argA.gW + (" " + argB.gW));
+      return A2($rtfeldman$elm_css$Css$property, key, argA.g8 + (" " + argB.g8));
     }
   );
   var $rtfeldman$elm_css$Css$padding2 = $rtfeldman$elm_css$Css$prop2("padding");
-  var $rtfeldman$elm_css$Css$pointer = { d: 0, gW: "pointer" };
+  var $rtfeldman$elm_css$Css$pointer = { d: 0, g8: "pointer" };
   var $rtfeldman$elm_css$Css$Preprocess$ExtendSelector = F2(
     function(a, b) {
       return { $: 1, a, b };
@@ -15707,7 +15807,7 @@
       fn($rtfeldman$elm_css$Css$Internal$lengthForOverloadedProperty)
     );
   };
-  var $rtfeldman$elm_css$Css$transparent = { ag: 0, gW: "transparent" };
+  var $rtfeldman$elm_css$Css$transparent = { ak: 0, g8: "transparent" };
   var $author$project$Styles$treeButtonBase = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$backgroundColor($rtfeldman$elm_css$Css$transparent),
@@ -15724,8 +15824,8 @@
       ),
       $rtfeldman$elm_css$Css$textAlign($rtfeldman$elm_css$Css$left),
       $rtfeldman$elm_css$Css$cursor($rtfeldman$elm_css$Css$pointer),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aO),
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.V),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aD),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.Z),
       $rtfeldman$elm_css$Css$width(
         $rtfeldman$elm_css$Css$pct(100)
       ),
@@ -15734,7 +15834,7 @@
         "hover",
         _List_fromArray(
           [
-            $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.an)
+            $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aq)
           ]
         )
       )
@@ -15760,8 +15860,8 @@
   );
   var $author$project$Styles$mutedBodyText = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.V),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A)
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.Z),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B)
     ]
   );
   var $author$project$Styles$contentsEmpty = A2(
@@ -15798,7 +15898,7 @@
   );
   var $author$project$Styles$manifestTreeItemActive = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.af),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.X),
       $rtfeldman$elm_css$Css$fontWeight(
         $rtfeldman$elm_css$Css$int(600)
       )
@@ -15806,10 +15906,10 @@
   );
   var $author$project$View$CollectionExplorer$viewManifestItem = F2(
     function(collectionState, manifest) {
-      var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, manifest.fW);
+      var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, manifest.f8);
       var isActive = _Utils_eq(
-        collectionState.eR,
-        $elm$core$Maybe$Just(manifest.fQ)
+        collectionState.e9,
+        $elm$core$Maybe$Just(manifest.f2)
       );
       var itemStyles = isActive ? _Utils_ap($author$project$Styles$manifestTreeItem, $author$project$Styles$manifestTreeItemActive) : $author$project$Styles$manifestTreeItem;
       return A2(
@@ -15824,7 +15924,7 @@
                   $rtfeldman$elm_css$Html$Styled$Attributes$css(itemStyles),
                   $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
                   $rtfeldman$elm_css$Html$Styled$Events$onClick(
-                    A2($author$project$Msg$UserClickedManifestItem, manifest.fQ, manifest.fQ)
+                    A2($author$project$Msg$UserClickedManifestItem, manifest.f2, manifest.f2)
                   )
                 ]
               ),
@@ -15869,12 +15969,12 @@
   );
   var $author$project$View$CollectionExplorer$viewNestedCollection = F2(
     function(collectionState, collection) {
-      var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, collection.fW);
-      var isExpanded = A2($elm$core$Set$member, collection.fQ, collectionState.bo);
+      var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, collection.f8);
+      var isExpanded = A2($elm$core$Set$member, collection.f2, collectionState.bt);
       var expandIcon = isExpanded ? "\u25BC" : "\u25B6";
       var childrenView = (function() {
         if (isExpanded) {
-          var isLoading = A2($elm$core$Set$member, collection.fQ, collectionState.aj);
+          var isLoading = A2($elm$core$Set$member, collection.f2, collectionState.am);
           var loadingView = isLoading ? _List_fromArray(
             [
               A2(
@@ -15894,7 +15994,7 @@
           ) : _List_Nil;
           return A2(
             $elm$core$List$cons,
-            A2($author$project$View$CollectionExplorer$viewCollectionTree, collectionState, collection.d5),
+            A2($author$project$View$CollectionExplorer$viewCollectionTree, collectionState, collection.eE),
             loadingView
           );
         } else {
@@ -15917,7 +16017,7 @@
                 $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$collectionNodeButton),
                 $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
                 $rtfeldman$elm_css$Html$Styled$Events$onClick(
-                  $author$project$Msg$UserClickedCollectionItem(collection.fQ)
+                  $author$project$Msg$UserClickedCollectionItem(collection.f2)
                 )
               ]
             ),
@@ -15947,15 +16047,15 @@
   );
   var $author$project$View$CollectionExplorer$viewCollectionPanel = F2(
     function(model, collectionState) {
-      var baseStyles = model.bU ? _Utils_ap($author$project$Styles$collectionPanel, $author$project$Styles$sidebarPanelFullscreen) : $author$project$Styles$collectionPanel;
-      var appliedStyles = model.bm ? baseStyles : _Utils_ap(baseStyles, $author$project$Styles$collectionPanelHidden);
-      var _v0 = collectionState.t;
+      var baseStyles = model.b9 ? _Utils_ap($author$project$Styles$collectionPanel, $author$project$Styles$sidebarPanelFullscreen) : $author$project$Styles$collectionPanel;
+      var appliedStyles = model.br ? baseStyles : _Utils_ap(baseStyles, $author$project$Styles$collectionPanelHidden);
+      var _v0 = collectionState.w;
       var collection = _v0.b;
-      var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, collection.fW);
+      var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, collection.f8);
       var summaryText = A2(
         $elm$core$Maybe$map,
         $author$project$IIIF$Language$extractLabelFromLanguageMap(0),
-        collection.e$
+        collection.fj
       );
       return A2(
         $rtfeldman$elm_css$Html$Styled$div,
@@ -15965,7 +16065,7 @@
             A2(
               $rtfeldman$elm_css$Html$Styled$Attributes$style,
               "width",
-              model.bm ? $elm$core$String$fromInt(model.cz) + "px" : "0px"
+              model.br ? $elm$core$String$fromInt(model.c8) + "px" : "0px"
             )
           ]
         ),
@@ -16042,7 +16142,7 @@
                     ),
                     _List_fromArray(
                       [
-                        A2($author$project$View$CollectionExplorer$viewCollectionTree, collectionState, collection.d5)
+                        A2($author$project$View$CollectionExplorer$viewCollectionTree, collectionState, collection.eE)
                       ]
                     )
                   )
@@ -16056,7 +16156,7 @@
   );
   var $author$project$View$CollectionExplorer$viewCollectionSidebar = function(model) {
     var maybeCollectionState = (function() {
-      var _v0 = model.L;
+      var _v0 = model.O;
       if (_v0.$ === 3) {
         var collectionState = _v0.a;
         return $elm$core$Maybe$Just(collectionState);
@@ -16071,13 +16171,13 @@
     );
   };
   var $author$project$View$ManifestInfoModal$currentManifest = function(model) {
-    var _v0 = model.L;
+    var _v0 = model.O;
     switch (_v0.$) {
       case 2:
         var manifest = _v0.a;
         return $elm$core$Maybe$Just(manifest);
       case 3:
-        var _v1 = model.aM;
+        var _v1 = model.aR;
         if (_v1.$ === 2) {
           var manifest = _v1.a;
           return $elm$core$Maybe$Just(manifest);
@@ -16091,8 +16191,8 @@
   var $rtfeldman$elm_css$Css$maxHeight = $rtfeldman$elm_css$Css$prop1("max-height");
   var $author$project$Styles$modal = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.bx),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aO),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.bC),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aD),
       $rtfeldman$elm_css$Css$borderRadius(
         $rtfeldman$elm_css$Css$px(10)
       ),
@@ -16107,7 +16207,7 @@
         $rtfeldman$elm_css$Css$px(0),
         $rtfeldman$elm_css$Css$px(20),
         $rtfeldman$elm_css$Css$px(40),
-        $author$project$Theme$theme.gG
+        $author$project$Theme$theme.gU
       )
     ]
   );
@@ -16116,13 +16216,13 @@
       A2($rtfeldman$elm_css$Css$property, "width", "min(960px, 94vw)")
     ]
   );
-  var $rtfeldman$elm_css$Css$fixed = { bj: 0, bz: 0, ck: 0, gW: "fixed" };
+  var $rtfeldman$elm_css$Css$fixed = { bn: 0, bE: 0, cN: 0, g8: "fixed" };
   var $rtfeldman$elm_css$Css$zIndex = $rtfeldman$elm_css$Css$prop1("z-index");
   var $author$project$Styles$modalOverlay = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$position($rtfeldman$elm_css$Css$fixed),
       A2($rtfeldman$elm_css$Css$property, "inset", "0"),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.gh),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.gv),
       $rtfeldman$elm_css$Css$displayFlex,
       $rtfeldman$elm_css$Css$alignItems($rtfeldman$elm_css$Css$center),
       $rtfeldman$elm_css$Css$justifyContent($rtfeldman$elm_css$Css$center),
@@ -16232,7 +16332,7 @@
   );
   var $elm$parser$Parser$Advanced$DeadEnd = F4(
     function(row, col, problem, contextStack) {
-      return { fx: col, fy: contextStack, cO: problem, gx: row };
+      return { fL: col, fM: contextStack, dD: problem, gL: row };
     }
   );
   var $elm$parser$Parser$Advanced$Empty = { $: 0 };
@@ -16241,7 +16341,7 @@
       return A2(
         $elm$parser$Parser$Advanced$AddRight,
         $elm$parser$Parser$Advanced$Empty,
-        A4($elm$parser$Parser$Advanced$DeadEnd, s.gx, s.fx, x, s.h)
+        A4($elm$parser$Parser$Advanced$DeadEnd, s.gL, s.fL, x, s.j)
       );
     }
   );
@@ -16258,12 +16358,12 @@
           $elm$parser$Parser$Advanced$Good,
           true,
           0,
-          { fx: 1, h: s.h, i: s.i, c: s.c + 1, gx: s.gx + 1, b: s.b }
+          { fL: 1, j: s.j, k: s.k, c: s.c + 1, gL: s.gL + 1, b: s.b }
         ) : A3(
           $elm$parser$Parser$Advanced$Good,
           true,
           0,
-          { fx: s.fx + 1, h: s.h, i: s.i, c: newOffset, gx: s.gx, b: s.b }
+          { fL: s.fL + 1, j: s.j, k: s.k, c: newOffset, gL: s.gL, b: s.b }
         );
       };
     }
@@ -16281,7 +16381,7 @@
               $elm$parser$Parser$Advanced$Good,
               _Utils_cmp(s0.c, offset) < 0,
               0,
-              { fx: col, h: s0.h, i: s0.i, c: offset, gx: row, b: s0.b }
+              { fL: col, j: s0.j, k: s0.k, c: offset, gL: row, b: s0.b }
             );
           } else {
             if (_Utils_eq(newOffset, -2)) {
@@ -16307,15 +16407,10 @@
   );
   var $elm$parser$Parser$Advanced$chompWhile = function(isGood) {
     return function(s) {
-      return A5($elm$parser$Parser$Advanced$chompWhileHelp, isGood, s.c, s.gx, s.fx, s);
+      return A5($elm$parser$Parser$Advanced$chompWhileHelp, isGood, s.c, s.gL, s.fL, s);
     };
   };
   var $elm$parser$Parser$chompWhile = $elm$parser$Parser$Advanced$chompWhile;
-  var $elm$core$Basics$always = F2(
-    function(a, _v0) {
-      return a;
-    }
-  );
   var $elm$parser$Parser$Advanced$map2 = F3(
     function(func, _v0, _v1) {
       var parseA = _v0;
@@ -16479,19 +16574,19 @@
     var str = _v0.a;
     var expecting = _v0.b;
     return function(s) {
-      var _v1 = A5($elm$parser$Parser$Advanced$findSubString, str, s.c, s.gx, s.fx, s.b);
+      var _v1 = A5($elm$parser$Parser$Advanced$findSubString, str, s.c, s.gL, s.fL, s.b);
       var newOffset = _v1.a;
       var newRow = _v1.b;
       var newCol = _v1.c;
       return _Utils_eq(newOffset, -1) ? A2(
         $elm$parser$Parser$Advanced$Bad,
         false,
-        A4($elm$parser$Parser$Advanced$fromInfo, newRow, newCol, expecting, s.h)
+        A4($elm$parser$Parser$Advanced$fromInfo, newRow, newCol, expecting, s.j)
       ) : A3(
         $elm$parser$Parser$Advanced$Good,
         _Utils_cmp(s.c, newOffset) < 0,
         0,
-        { fx: newCol, h: s.h, i: s.i, c: newOffset, gx: newRow, b: s.b }
+        { fL: newCol, j: s.j, k: s.k, c: newOffset, gL: newRow, b: s.b }
       );
     };
   };
@@ -16527,7 +16622,7 @@
     var expecting = _v0.b;
     var progress = !$elm$core$String$isEmpty(str);
     return function(s) {
-      var _v1 = A5($elm$parser$Parser$Advanced$isSubString, str, s.c, s.gx, s.fx, s.b);
+      var _v1 = A5($elm$parser$Parser$Advanced$isSubString, str, s.c, s.gL, s.fL, s.b);
       var newOffset = _v1.a;
       var newRow = _v1.b;
       var newCol = _v1.c;
@@ -16539,7 +16634,7 @@
         $elm$parser$Parser$Advanced$Good,
         progress,
         0,
-        { fx: newCol, h: s.h, i: s.i, c: newOffset, gx: newRow, b: s.b }
+        { fL: newCol, j: s.j, k: s.k, c: newOffset, gL: newRow, b: s.b }
       );
     };
   };
@@ -19108,7 +19203,7 @@
   var $elm$parser$Parser$Advanced$consumeBase16 = _Parser_consumeBase16;
   var $elm$parser$Parser$Advanced$bumpOffset = F2(
     function(newOffset, s) {
-      return { fx: s.fx + (newOffset - s.c), h: s.h, i: s.i, c: newOffset, gx: s.gx, b: s.b };
+      return { fL: s.fL + (newOffset - s.c), j: s.j, k: s.k, c: newOffset, gL: s.gL, b: s.b };
     }
   );
   var $elm$parser$Parser$Advanced$chompBase10 = _Parser_chompBase10;
@@ -19168,7 +19263,7 @@
         return A2(
           $elm$parser$Parser$Advanced$Bad,
           true,
-          A4($elm$parser$Parser$Advanced$fromInfo, s.gx, s.fx - (floatOffset + s.c), invalid, s.h)
+          A4($elm$parser$Parser$Advanced$fromInfo, s.gL, s.fL - (floatOffset + s.c), invalid, s.j)
         );
       } else {
         if (_Utils_eq(s.c, floatOffset)) {
@@ -19221,41 +19316,41 @@
         var baseOffset = zeroOffset + 1;
         return A3($elm$parser$Parser$Advanced$isAsciiCode, 120, zeroOffset, s.b) ? A5(
           $elm$parser$Parser$Advanced$finalizeInt,
-          c.fU,
-          c.dV,
+          c.f6,
+          c.et,
           baseOffset,
           A2($elm$parser$Parser$Advanced$consumeBase16, baseOffset, s.b),
           s
         ) : A3($elm$parser$Parser$Advanced$isAsciiCode, 111, zeroOffset, s.b) ? A5(
           $elm$parser$Parser$Advanced$finalizeInt,
-          c.fU,
-          c.en,
+          c.f6,
+          c.eR,
           baseOffset,
           A3($elm$parser$Parser$Advanced$consumeBase, 8, baseOffset, s.b),
           s
         ) : A3($elm$parser$Parser$Advanced$isAsciiCode, 98, zeroOffset, s.b) ? A5(
           $elm$parser$Parser$Advanced$finalizeInt,
-          c.fU,
-          c.c7,
+          c.f6,
+          c.d_,
           baseOffset,
           A3($elm$parser$Parser$Advanced$consumeBase, 2, baseOffset, s.b),
           s
         ) : A6(
           $elm$parser$Parser$Advanced$finalizeFloat,
-          c.fU,
-          c.dG,
-          c.d2,
-          c.dL,
+          c.f6,
+          c.ei,
+          c.eB,
+          c.em,
           _Utils_Tuple2(zeroOffset, 0),
           s
         );
       } else {
         return A6(
           $elm$parser$Parser$Advanced$finalizeFloat,
-          c.fU,
-          c.dG,
-          c.d2,
-          c.dL,
+          c.f6,
+          c.ei,
+          c.eB,
+          c.em,
           A3($elm$parser$Parser$Advanced$consumeBase, 10, s.c, s.b),
           s
         );
@@ -19266,13 +19361,13 @@
     function(expecting, invalid) {
       return $elm$parser$Parser$Advanced$number(
         {
-          c7: $elm$core$Result$Err(invalid),
-          dG: expecting,
-          dL: $elm$core$Result$Err(invalid),
-          dV: $elm$core$Result$Err(invalid),
-          d2: $elm$core$Result$Ok($elm$core$Basics$identity),
-          fU: invalid,
-          en: $elm$core$Result$Err(invalid)
+          d_: $elm$core$Result$Err(invalid),
+          ei: expecting,
+          em: $elm$core$Result$Err(invalid),
+          et: $elm$core$Result$Err(invalid),
+          eB: $elm$core$Result$Ok($elm$core$Basics$identity),
+          f6: invalid,
+          eR: $elm$core$Result$Err(invalid)
         }
       );
     }
@@ -19625,11 +19720,11 @@
   };
   var $elm$parser$Parser$DeadEnd = F3(
     function(row, col, problem) {
-      return { fx: col, cO: problem, gx: row };
+      return { fL: col, dD: problem, gL: row };
     }
   );
   var $elm$parser$Parser$problemToDeadEnd = function(p) {
-    return A3($elm$parser$Parser$DeadEnd, p.gx, p.fx, p.cO);
+    return A3($elm$parser$Parser$DeadEnd, p.gL, p.fL, p.dD);
   };
   var $elm$parser$Parser$Advanced$bagToList = F2(
     function(bag, list) {
@@ -19660,7 +19755,7 @@
     function(_v0, src) {
       var parse = _v0;
       var _v1 = parse(
-        { fx: 1, h: _List_Nil, i: 1, c: 0, gx: 1, b: src }
+        { fL: 1, j: _List_Nil, k: 1, c: 0, gL: 1, b: src }
       );
       if (!_v1.$) {
         var value = _v1.b;
@@ -19961,15 +20056,15 @@
         )
       );
       var manifestUrl = (function() {
-        var _v2 = model.L;
+        var _v2 = model.O;
         switch (_v2.$) {
           case 2:
-            return model.fZ;
+            return model.gb;
           case 3:
             var collectionState = _v2.a;
-            return A2($elm$core$Maybe$withDefault, model.fZ, collectionState.eR);
+            return A2($elm$core$Maybe$withDefault, model.gb, collectionState.e9);
           default:
-            return model.fZ;
+            return model.gb;
         }
       })();
       var canvasCount = $elm$core$String$fromInt(
@@ -19985,12 +20080,12 @@
         "None",
         A2(
           $elm$core$Maybe$map,
-          $author$project$IIIF$Language$extractLabelFromLanguageMap(0),
-          innerManifest.e$
+          $author$project$IIIF$Language$extractLabelFromLanguageMap(8),
+          innerManifest.fj
         )
       );
-      var viewingDirection = $author$project$View$ManifestInfoModal$viewingDirectionLabel(innerManifest.fg);
-      var viewingHintOrBehavior = $author$project$View$ManifestInfoModal$viewingLayoutLabel(innerManifest.fh);
+      var viewingDirection = $author$project$View$ManifestInfoModal$viewingDirectionLabel(innerManifest.fu);
+      var viewingHintOrBehavior = $author$project$View$ManifestInfoModal$viewingLayoutLabel(innerManifest.fv);
       var iiifVersion = (function() {
         if (!version) {
           return "IIIF v2";
@@ -20020,10 +20115,10 @@
         ),
         _Utils_ap(
           (function() {
-            if ($elm$core$List$isEmpty(model.aC)) {
+            if ($elm$core$List$isEmpty(model.aG)) {
               return _List_Nil;
             } else {
-              var acceptHeaders = A2($elm$core$String$join, ", ", model.aC);
+              var acceptHeaders = A2($elm$core$String$join, ", ", model.aG);
               return _List_fromArray(
                 [
                   _Utils_Tuple2(
@@ -20125,27 +20220,27 @@
     ]
   );
   var $author$project$View$ManifestInfoModal$providerHomepage = function(provider) {
-    return A2($elm$core$Maybe$andThen, $elm$core$List$head, provider.bX);
+    return A2($elm$core$Maybe$andThen, $elm$core$List$head, provider.cd);
   };
   var $author$project$View$ManifestInfoModal$providerLogo = function(provider) {
-    return A2($elm$core$Maybe$andThen, $elm$core$List$head, provider.b$);
+    return A2($elm$core$Maybe$andThen, $elm$core$List$head, provider.ci);
   };
   var $rtfeldman$elm_css$Html$Styled$Attributes$src = function(url) {
     return A2($rtfeldman$elm_css$Html$Styled$Attributes$stringProperty, "src", url);
   };
   var $author$project$IIIF$Manifest$toHomepage = $author$project$IIIF$Manifest$withManifest(
     function($) {
-      return $.bX;
+      return $.cd;
     }
   );
   var $author$project$IIIF$Manifest$toLogo = $author$project$IIIF$Manifest$withManifest(
     function($) {
-      return $.b$;
+      return $.ci;
     }
   );
   var $author$project$IIIF$Manifest$toProvider = $author$project$IIIF$Manifest$withManifest(
     function($) {
-      return $.ex;
+      return $.eZ;
     }
   );
   var $author$project$View$ManifestInfoModal$viewLogoBlock = function(manifest) {
@@ -20179,7 +20274,7 @@
       A2(
         $elm$core$Basics$composeR,
         function($) {
-          return $.fQ;
+          return $.f2;
         },
         A2(
           $elm$core$Basics$composeR,
@@ -20218,12 +20313,12 @@
             A2(
               $author$project$View$Helpers$viewMaybe,
               function(page) {
-                var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, page.fW);
+                var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, page.f8);
                 return A2(
                   $rtfeldman$elm_css$Html$Styled$a,
                   _List_fromArray(
                     [
-                      $rtfeldman$elm_css$Html$Styled$Attributes$href(page.fQ),
+                      $rtfeldman$elm_css$Html$Styled$Attributes$href(page.f2),
                       $rtfeldman$elm_css$Html$Styled$Attributes$target("_blank"),
                       $rtfeldman$elm_css$Html$Styled$Attributes$rel("noopener noreferrer")
                     ]
@@ -20251,29 +20346,27 @@
     ]
   );
   var $rtfeldman$elm_css$Css$textTransform = $rtfeldman$elm_css$Css$prop1("text-transform");
-  var $rtfeldman$elm_css$Css$uppercase = { aP: 0, gW: "uppercase" };
-  var $author$project$Styles$metaLabel = _List_fromArray(
+  var $rtfeldman$elm_css$Css$uppercase = { aT: 0, g8: "uppercase" };
+  var $author$project$Styles$metadataLabel = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.V),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.Z),
       $rtfeldman$elm_css$Css$fontWeight(
         $rtfeldman$elm_css$Css$int(600)
       ),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B),
       $rtfeldman$elm_css$Css$textTransform($rtfeldman$elm_css$Css$uppercase),
       A2($rtfeldman$elm_css$Css$property, "letter-spacing", "0.05em")
     ]
   );
-  var $author$project$Styles$metadataLabel = $author$project$Styles$metaLabel;
-  var $author$project$Styles$metaValue = _List_fromArray(
+  var $author$project$Styles$metadataValue = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.V),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.Z),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B),
       $rtfeldman$elm_css$Css$lineHeight(
         $rtfeldman$elm_css$Css$num(1.4)
       )
     ]
   );
-  var $author$project$Styles$metadataValue = $author$project$Styles$metaValue;
   var $author$project$View$ManifestInfoModal$viewRow = function(_v0) {
     var labelText = _v0.a;
     var valueNode = _v0.b;
@@ -20316,21 +20409,24 @@
   };
   var $author$project$View$ManifestInfoModal$viewBody = F2(
     function(model, maybeManifest) {
-      var rows = (function() {
-        if (!maybeManifest.$) {
-          var manifest = maybeManifest.a;
-          return A2($author$project$View$ManifestInfoModal$buildRows, model, manifest);
-        } else {
-          return _List_fromArray(
-            [
-              _Utils_Tuple2(
-                "Manifest",
-                $rtfeldman$elm_css$Html$Styled$text("Not loaded")
-              )
-            ]
-          );
-        }
-      })();
+      var rows = A2(
+        $elm$core$Maybe$withDefault,
+        _List_fromArray(
+          [
+            _Utils_Tuple2(
+              "Manifest",
+              $rtfeldman$elm_css$Html$Styled$text("Not loaded")
+            )
+          ]
+        ),
+        A2(
+          $elm$core$Maybe$map,
+          function(m) {
+            return A2($author$project$View$ManifestInfoModal$buildRows, model, m);
+          },
+          maybeManifest
+        )
+      );
       var logoBlock = A2($author$project$View$Helpers$viewMaybe, $author$project$View$ManifestInfoModal$viewLogoBlock, maybeManifest);
       return A2(
         $rtfeldman$elm_css$Html$Styled$div,
@@ -20368,31 +20464,58 @@
       );
     }
   );
-  var $author$project$Msg$UserClickedCloseManifestInfo = { $: 30 };
+  var $author$project$Msg$UserClickedCloseManifestInfo = { $: 23 };
+  var $rtfeldman$elm_css$Svg$Styled$Attributes$d = $rtfeldman$elm_css$VirtualDom$Styled$attribute("d");
+  var $rtfeldman$elm_css$Svg$Styled$Attributes$fill = $rtfeldman$elm_css$VirtualDom$Styled$attribute("fill");
+  var $rtfeldman$elm_css$Svg$Styled$Attributes$height = $rtfeldman$elm_css$VirtualDom$Styled$attribute("height");
+  var $rtfeldman$elm_css$VirtualDom$Styled$NodeNS = F4(
+    function(a, b, c, d) {
+      return { $: 1, a, b, c, d };
+    }
+  );
+  var $rtfeldman$elm_css$VirtualDom$Styled$nodeNS = $rtfeldman$elm_css$VirtualDom$Styled$NodeNS;
+  var $rtfeldman$elm_css$Svg$Styled$node = $rtfeldman$elm_css$VirtualDom$Styled$nodeNS("http://www.w3.org/2000/svg");
+  var $rtfeldman$elm_css$Svg$Styled$svg = $rtfeldman$elm_css$Svg$Styled$node("svg");
+  var $rtfeldman$elm_css$Svg$Styled$Attributes$viewBox = $rtfeldman$elm_css$VirtualDom$Styled$attribute("viewBox");
+  var $rtfeldman$elm_css$Svg$Styled$Attributes$width = $rtfeldman$elm_css$VirtualDom$Styled$attribute("width");
+  var $author$project$View$Icons$icon = F2(
+    function(viewBoxValue, children) {
+      return A2(
+        $rtfeldman$elm_css$Svg$Styled$svg,
+        _List_fromArray(
+          [
+            $rtfeldman$elm_css$Svg$Styled$Attributes$viewBox(viewBoxValue),
+            $rtfeldman$elm_css$Svg$Styled$Attributes$width("100%"),
+            $rtfeldman$elm_css$Svg$Styled$Attributes$height("100%"),
+            $rtfeldman$elm_css$Svg$Styled$Attributes$fill("currentColor")
+          ]
+        ),
+        children
+      );
+    }
+  );
+  var $rtfeldman$elm_css$Svg$Styled$path = $rtfeldman$elm_css$Svg$Styled$node("path");
+  var $author$project$View$Icons$close = A2(
+    $author$project$View$Icons$icon,
+    "0 0 512 512",
+    _List_fromArray(
+      [
+        A2(
+          $rtfeldman$elm_css$Svg$Styled$path,
+          _List_fromArray(
+            [
+              $rtfeldman$elm_css$Svg$Styled$Attributes$d("M64 80c-8.8 0-16 7.2-16 16V416c0 8.8 7.2 16 16 16H448c8.8 0 16-7.2 16-16V96c0-8.8-7.2-16-16-16H64zM0 96C0 60.7 28.7 32 64 32H448c35.3 0 64 28.7 64 64V416c0 35.3-28.7 64-64 64H64c-35.3 0-64-28.7-64-64V96zm175 79c9.4-9.4 24.6-9.4 33.9 0l47 47 47-47c9.4-9.4 24.6-9.4 33.9 0s9.4 24.6 0 33.9l-47 47 47 47c9.4 9.4 9.4 24.6 0 33.9s-24.6 9.4-33.9 0l-47-47-47 47c-9.4 9.4-24.6 9.4-33.9 0s-9.4-24.6 0-33.9l47-47-47-47c-9.4-9.4-9.4-24.6 0-33.9z")
+            ]
+          ),
+          _List_Nil
+        )
+      ]
+    )
+  );
   var $author$project$Styles$modalActions = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$displayFlex,
       A2($rtfeldman$elm_css$Css$property, "gap", "8px")
-    ]
-  );
-  var $author$project$Styles$modalClose = _List_fromArray(
-    [
-      $rtfeldman$elm_css$Css$backgroundColor($rtfeldman$elm_css$Css$transparent),
-      A3(
-        $rtfeldman$elm_css$Css$border3,
-        $rtfeldman$elm_css$Css$px(1),
-        $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.ah
-      ),
-      $rtfeldman$elm_css$Css$borderRadius(
-        $rtfeldman$elm_css$Css$px(6)
-      ),
-      A2(
-        $rtfeldman$elm_css$Css$padding2,
-        $rtfeldman$elm_css$Css$px(6),
-        $rtfeldman$elm_css$Css$px(12)
-      ),
-      $rtfeldman$elm_css$Css$cursor($rtfeldman$elm_css$Css$pointer)
     ]
   );
   var $rtfeldman$elm_css$Css$spaceBetween = $rtfeldman$elm_css$Css$prop1("space-between");
@@ -20412,64 +20535,231 @@
   );
   var $author$project$Styles$modalTitle = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.V),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.Z),
       $rtfeldman$elm_css$Css$fontWeight(
         $rtfeldman$elm_css$Css$int(600)
       )
     ]
   );
-  var $author$project$View$ManifestInfoModal$viewHeader = A2(
-    $rtfeldman$elm_css$Html$Styled$div,
-    _List_fromArray(
-      [
-        $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$modalHeader)
-      ]
-    ),
-    _List_fromArray(
-      [
-        A2(
-          $rtfeldman$elm_css$Html$Styled$div,
-          _List_fromArray(
-            [
-              $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$modalTitle)
-            ]
-          ),
-          _List_fromArray(
-            [
-              $rtfeldman$elm_css$Html$Styled$text("Manifest Info")
-            ]
-          )
-        ),
-        A2(
-          $rtfeldman$elm_css$Html$Styled$div,
-          _List_fromArray(
-            [
-              $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$modalActions)
-            ]
-          ),
-          _List_fromArray(
-            [
-              A2(
-                $rtfeldman$elm_css$Html$Styled$button,
-                _List_fromArray(
-                  [
-                    $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$modalClose),
-                    $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
-                    $rtfeldman$elm_css$Html$Styled$Events$onClick($author$project$Msg$UserClickedCloseManifestInfo)
-                  ]
-                ),
-                _List_fromArray(
-                  [
-                    $rtfeldman$elm_css$Html$Styled$text("Close")
-                  ]
-                )
-              )
-            ]
-          )
+  var $rtfeldman$elm_css$Css$outline3 = $rtfeldman$elm_css$Css$prop3("outline");
+  var $author$project$Styles$canvasToolbarButton = _List_fromArray(
+    [
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aq),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.au),
+      A3(
+        $rtfeldman$elm_css$Css$border3,
+        $rtfeldman$elm_css$Css$px(1),
+        $rtfeldman$elm_css$Css$solid,
+        $author$project$Theme$theme.au
+      ),
+      $rtfeldman$elm_css$Css$width(
+        $rtfeldman$elm_css$Css$pct(80)
+      ),
+      $rtfeldman$elm_css$Css$height(
+        $rtfeldman$elm_css$Css$px(40)
+      ),
+      $rtfeldman$elm_css$Css$displayFlex,
+      $rtfeldman$elm_css$Css$alignItems($rtfeldman$elm_css$Css$center),
+      $rtfeldman$elm_css$Css$padding(
+        $rtfeldman$elm_css$Css$px(4)
+      ),
+      $rtfeldman$elm_css$Css$cursor($rtfeldman$elm_css$Css$pointer),
+      A2(
+        $rtfeldman$elm_css$Css$pseudoClass,
+        "focus-visible",
+        _List_fromArray(
+          [
+            A3(
+              $rtfeldman$elm_css$Css$outline3,
+              $rtfeldman$elm_css$Css$px(2),
+              $rtfeldman$elm_css$Css$solid,
+              $author$project$Theme$theme.bi
+            ),
+            A2($rtfeldman$elm_css$Css$property, "outline-offset", "2px")
+          ]
         )
-      ]
-    )
+      ),
+      A2(
+        $rtfeldman$elm_css$Css$pseudoClass,
+        "hover",
+        _List_fromArray(
+          [
+            $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aq)
+          ]
+        )
+      )
+    ]
   );
+  var $rtfeldman$elm_css$Css$notAllowed = { d: 0, g8: "not-allowed" };
+  var $rtfeldman$elm_css$Css$opacity = $rtfeldman$elm_css$Css$prop1("opacity");
+  var $author$project$Styles$canvasToolbarButtonDisabled = _List_fromArray(
+    [
+      $rtfeldman$elm_css$Css$opacity(
+        $rtfeldman$elm_css$Css$num(0.4)
+      ),
+      $rtfeldman$elm_css$Css$cursor($rtfeldman$elm_css$Css$notAllowed),
+      A2(
+        $rtfeldman$elm_css$Css$pseudoClass,
+        "hover",
+        _List_fromArray(
+          [
+            $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aq)
+          ]
+        )
+      )
+    ]
+  );
+  var $author$project$Styles$canvasToolbarItem = _List_fromArray(
+    [
+      $rtfeldman$elm_css$Css$displayFlex,
+      $rtfeldman$elm_css$Css$flexDirection($rtfeldman$elm_css$Css$column),
+      $rtfeldman$elm_css$Css$alignItems($rtfeldman$elm_css$Css$center),
+      A2($rtfeldman$elm_css$Css$property, "gap", "4px"),
+      $rtfeldman$elm_css$Css$width(
+        $rtfeldman$elm_css$Css$px(80)
+      )
+    ]
+  );
+  var $author$project$Styles$canvasToolbarLabel = _List_fromArray(
+    [
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.aJ),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B),
+      $rtfeldman$elm_css$Css$fontWeight(
+        $rtfeldman$elm_css$Css$int(500)
+      )
+    ]
+  );
+  var $author$project$Styles$canvasToolbarLabelFullscreen = _List_fromArray(
+    [
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aa)
+    ]
+  );
+  var $rtfeldman$elm_css$Html$Styled$Attributes$boolProperty = F2(
+    function(key, bool) {
+      return A2(
+        $rtfeldman$elm_css$VirtualDom$Styled$property,
+        key,
+        $elm$json$Json$Encode$bool(bool)
+      );
+    }
+  );
+  var $rtfeldman$elm_css$Html$Styled$Attributes$disabled = $rtfeldman$elm_css$Html$Styled$Attributes$boolProperty("disabled");
+  var $rtfeldman$elm_css$Html$Styled$Attributes$title = $rtfeldman$elm_css$Html$Styled$Attributes$stringProperty("title");
+  var $author$project$View$Helpers$viewButton = function(config) {
+    var labelStyles = config.eC ? _Utils_ap($author$project$Styles$canvasToolbarLabel, $author$project$Styles$canvasToolbarLabelFullscreen) : $author$project$Styles$canvasToolbarLabel;
+    var buttonStyles = (function() {
+      var _v1 = config.dz;
+      if (!_v1.$) {
+        return $author$project$Styles$canvasToolbarButton;
+      } else {
+        return _Utils_ap($author$project$Styles$canvasToolbarButton, $author$project$Styles$canvasToolbarButtonDisabled);
+      }
+    })();
+    var baseAttrs = _List_fromArray(
+      [
+        $rtfeldman$elm_css$Html$Styled$Attributes$css(buttonStyles),
+        $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
+        $rtfeldman$elm_css$Html$Styled$Attributes$title(config.f8)
+      ]
+    );
+    var buttonAttrs = (function() {
+      var _v0 = config.dz;
+      if (!_v0.$) {
+        var msg = _v0.a;
+        return A2(
+          $elm$core$List$cons,
+          $rtfeldman$elm_css$Html$Styled$Events$onClick(msg),
+          baseAttrs
+        );
+      } else {
+        return A2(
+          $elm$core$List$cons,
+          $rtfeldman$elm_css$Html$Styled$Attributes$disabled(true),
+          baseAttrs
+        );
+      }
+    })();
+    return A2(
+      $rtfeldman$elm_css$Html$Styled$div,
+      _List_fromArray(
+        [
+          $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$canvasToolbarItem)
+        ]
+      ),
+      _List_fromArray(
+        [
+          A2(
+            $rtfeldman$elm_css$Html$Styled$button,
+            buttonAttrs,
+            _List_fromArray(
+              [config.eu]
+            )
+          ),
+          A2(
+            $rtfeldman$elm_css$Html$Styled$div,
+            _List_fromArray(
+              [
+                $rtfeldman$elm_css$Html$Styled$Attributes$css(labelStyles)
+              ]
+            ),
+            _List_fromArray(
+              [
+                $rtfeldman$elm_css$Html$Styled$text(config.f8)
+              ]
+            )
+          )
+        ]
+      )
+    );
+  };
+  var $author$project$View$ManifestInfoModal$viewHeader = function(_v0) {
+    var fullscreen = _v0.b9;
+    return A2(
+      $rtfeldman$elm_css$Html$Styled$div,
+      _List_fromArray(
+        [
+          $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$modalHeader)
+        ]
+      ),
+      _List_fromArray(
+        [
+          A2(
+            $rtfeldman$elm_css$Html$Styled$div,
+            _List_fromArray(
+              [
+                $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$modalTitle)
+              ]
+            ),
+            _List_fromArray(
+              [
+                $rtfeldman$elm_css$Html$Styled$text("Manifest Info")
+              ]
+            )
+          ),
+          A2(
+            $rtfeldman$elm_css$Html$Styled$div,
+            _List_fromArray(
+              [
+                $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$modalActions)
+              ]
+            ),
+            _List_fromArray(
+              [
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: $author$project$View$Icons$close,
+                    eC: fullscreen,
+                    f8: "Close",
+                    dz: $elm$core$Maybe$Just($author$project$Msg$UserClickedCloseManifestInfo)
+                  }
+                )
+              ]
+            )
+          )
+        ]
+      )
+    );
+  };
   var $author$project$View$ManifestInfoModal$viewManifestInfoModal = function(model) {
     return A2(
       $author$project$View$Helpers$viewIf,
@@ -20493,7 +20783,7 @@
               ),
               _List_fromArray(
                 [
-                  $author$project$View$ManifestInfoModal$viewHeader,
+                  $author$project$View$ManifestInfoModal$viewHeader(model),
                   A2(
                     $author$project$View$ManifestInfoModal$viewBody,
                     model,
@@ -20505,12 +20795,12 @@
           ]
         )
       ),
-      model.cH
+      model.dr
     );
   };
   var $author$project$Styles$appTitle = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.dM),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.en),
       $rtfeldman$elm_css$Css$fontWeight(
         $rtfeldman$elm_css$Css$int(600)
       ),
@@ -20518,22 +20808,22 @@
         $rtfeldman$elm_css$Css$px(12)
       ),
       $rtfeldman$elm_css$Css$textAlign($rtfeldman$elm_css$Css$left),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aO)
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aD)
     ]
   );
   var $author$project$Styles$appTitleFullscreen = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.ao)
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aa)
     ]
   );
   var $author$project$View$currentManifest = function(model) {
-    var _v0 = model.L;
+    var _v0 = model.O;
     switch (_v0.$) {
       case 2:
         var manifest = _v0.a;
         return $elm$core$Maybe$Just(manifest);
       case 3:
-        var _v1 = model.aM;
+        var _v1 = model.aR;
         if (_v1.$ === 2) {
           var manifest = _v1.a;
           return $elm$core$Maybe$Just(manifest);
@@ -20547,7 +20837,7 @@
   var $rtfeldman$elm_css$Html$Styled$h1 = $rtfeldman$elm_css$Html$Styled$node("h1");
   var $author$project$IIIF$Manifest$toLabel = $author$project$IIIF$Manifest$withManifest(
     function($) {
-      return $.fW;
+      return $.f8;
     }
   );
   var $author$project$View$viewManifestTitle = function(model) {
@@ -20568,7 +20858,7 @@
               _List_fromArray(
                 [
                   $rtfeldman$elm_css$Html$Styled$Attributes$css(
-                    model.bU ? _Utils_ap($author$project$Styles$appTitle, $author$project$Styles$appTitleFullscreen) : $author$project$Styles$appTitle
+                    model.b9 ? _Utils_ap($author$project$Styles$appTitle, $author$project$Styles$appTitleFullscreen) : $author$project$Styles$appTitle
                   )
                 ]
               ),
@@ -20583,7 +20873,7 @@
         },
         $author$project$View$currentManifest(model)
       ),
-      model.cg
+      model.cJ
     );
   };
   var $author$project$Styles$modalBodyFullscreen = $author$project$Styles$fullscreenBody;
@@ -20621,22 +20911,22 @@
   var $author$project$Styles$modalPageView = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$height(
-        $rtfeldman$elm_css$Css$vh(70)
+        $rtfeldman$elm_css$Css$vh(80)
       ),
       $rtfeldman$elm_css$Css$maxHeight(
-        $rtfeldman$elm_css$Css$vh(70)
+        $rtfeldman$elm_css$Css$vh(80)
       )
     ]
   );
   var $author$project$Styles$modalViewer = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.ar),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.at),
       $rtfeldman$elm_css$Css$overflow($rtfeldman$elm_css$Css$hidden),
       A3(
         $rtfeldman$elm_css$Css$border3,
         $rtfeldman$elm_css$Css$px(1),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.ah
+        $author$project$Theme$theme.au
       ),
       $rtfeldman$elm_css$Css$height(
         $rtfeldman$elm_css$Css$pct(100)
@@ -20646,31 +20936,41 @@
   var $author$project$Styles$modalViewerFullscreen = $author$project$Styles$panelFullscreen;
   var $author$project$View$PageViewModal$modalStylesFor = function(fullscreen) {
     return fullscreen ? {
-      c9: _Utils_ap(
+      d0: _Utils_ap(
         $author$project$Styles$modalBody,
         _Utils_ap($author$project$Styles$modalBodyFullscreen, $author$project$Styles$modalBodyNoGap)
       ),
-      bP: _Utils_ap(
+      bp: _Utils_ap(
         $author$project$Styles$modalBody,
         _Utils_ap(
           $author$project$Styles$modalBodyFullscreen,
           _Utils_ap($author$project$Styles$modalBodyWithChoices, $author$project$Styles$modalBodyNoGap)
         )
       ),
-      b1: _Utils_ap($author$project$Styles$modal, $author$project$Styles$modalFullscreen),
-      b5: _Utils_ap($author$project$Styles$modalOverlay, $author$project$Styles$modalOverlayFullscreen),
-      bK: _Utils_ap($author$project$Styles$modalViewer, $author$project$Styles$modalViewerFullscreen)
+      ck: _Utils_ap($author$project$Styles$modal, $author$project$Styles$modalFullscreen),
+      cr: _Utils_ap($author$project$Styles$modalOverlay, $author$project$Styles$modalOverlayFullscreen),
+      bP: _Utils_ap($author$project$Styles$modalViewer, $author$project$Styles$modalViewerFullscreen)
     } : {
-      c9: _Utils_ap($author$project$Styles$modalBody, $author$project$Styles$modalBodyNoGap),
-      bP: _Utils_ap(
+      d0: _Utils_ap($author$project$Styles$modalBody, $author$project$Styles$modalBodyNoGap),
+      bp: _Utils_ap(
         $author$project$Styles$modalBody,
         _Utils_ap($author$project$Styles$modalBodyWithChoices, $author$project$Styles$modalBodyNoGap)
       ),
-      b1: _Utils_ap($author$project$Styles$modal, $author$project$Styles$modalPageView),
-      b5: $author$project$Styles$modalOverlay,
-      bK: $author$project$Styles$modalViewer
+      ck: _Utils_ap($author$project$Styles$modal, $author$project$Styles$modalPageView),
+      cr: $author$project$Styles$modalOverlay,
+      bP: $author$project$Styles$modalViewer
     };
   };
+  var $author$project$Styles$modalBodyNoSidebar = _List_fromArray(
+    [
+      A2($rtfeldman$elm_css$Css$property, "grid-template-columns", "minmax(0, 1fr)")
+    ]
+  );
+  var $author$project$Styles$modalBodyWithChoicesNoSidebar = _List_fromArray(
+    [
+      A2($rtfeldman$elm_css$Css$property, "grid-template-columns", "120px minmax(0, 1fr)")
+    ]
+  );
   var $author$project$Styles$modalViewerOuterLeft = _List_fromArray(
     [
       A4(
@@ -20684,7 +20984,7 @@
   );
   var $author$project$Styles$pageViewChoicesSidebar = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.ar),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.at),
       A4(
         $rtfeldman$elm_css$Css$borderRadius4,
         $rtfeldman$elm_css$Css$px(6),
@@ -20702,12 +21002,11 @@
     ]
   );
   var $author$project$Msg$UserClickedPageViewImageChoice = function(a) {
-    return { $: 84, a };
+    return { $: 45, a };
   };
-  var $rtfeldman$elm_css$Css$outline3 = $rtfeldman$elm_css$Css$prop3("outline");
   var $author$project$Styles$darkListItemBase = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.ar),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.at),
       $rtfeldman$elm_css$Css$borderRadius(
         $rtfeldman$elm_css$Css$px(6)
       ),
@@ -20727,7 +21026,7 @@
               $rtfeldman$elm_css$Css$outline3,
               $rtfeldman$elm_css$Css$px(2),
               $rtfeldman$elm_css$Css$solid,
-              $author$project$Theme$theme.bM
+              $author$project$Theme$theme.bi
             ),
             A2($rtfeldman$elm_css$Css$property, "outline-offset", "2px")
           ]
@@ -20753,7 +21052,7 @@
           "hover",
           _List_fromArray(
             [
-              $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.ar)
+              $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.at)
             ]
           )
         )
@@ -20761,27 +21060,27 @@
     )
   );
   var $rtfeldman$elm_css$Css$borderColor = function(c) {
-    return A2($rtfeldman$elm_css$Css$property, "border-color", c.gW);
+    return A2($rtfeldman$elm_css$Css$property, "border-color", c.g8);
   };
   var $author$project$Styles$pageViewChoiceItemActive = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$borderColor($author$project$Theme$theme.ct),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.ar)
+      $rtfeldman$elm_css$Css$borderColor($author$project$Theme$theme.cZ),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.at)
     ]
   );
   var $author$project$Styles$pageViewChoiceLabel = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.dN),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.eo),
       $rtfeldman$elm_css$Css$lineHeight(
         $rtfeldman$elm_css$Css$num(1.2)
       ),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B),
       A2($rtfeldman$elm_css$Css$property, "overflow", "hidden"),
       A2($rtfeldman$elm_css$Css$property, "text-overflow", "ellipsis"),
       A2($rtfeldman$elm_css$Css$property, "white-space", "nowrap")
     ]
   );
-  var $rtfeldman$elm_css$Css$block = { n: 0, gW: "block" };
+  var $rtfeldman$elm_css$Css$block = { o: 0, g8: "block" };
   var $author$project$Styles$imageThumb = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$display($rtfeldman$elm_css$Css$block),
@@ -20818,8 +21117,8 @@
               _List_fromArray(
                 [
                   $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$pageViewChoiceThumb),
-                  $rtfeldman$elm_css$Html$Styled$Attributes$src(image.e4),
-                  $rtfeldman$elm_css$Html$Styled$Attributes$alt(image.fW)
+                  $rtfeldman$elm_css$Html$Styled$Attributes$src(image.fm),
+                  $rtfeldman$elm_css$Html$Styled$Attributes$alt(image.f8)
                 ]
               ),
               _List_Nil
@@ -20833,7 +21132,7 @@
               ),
               _List_fromArray(
                 [
-                  $rtfeldman$elm_css$Html$Styled$text(image.fW)
+                  $rtfeldman$elm_css$Html$Styled$text(image.f8)
                 ]
               )
             )
@@ -20863,24 +21162,24 @@
   var $rtfeldman$elm_css$Css$borderTop3 = $rtfeldman$elm_css$Css$prop3("border-top");
   var $author$project$Styles$modalSidebar = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.ao),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aa),
       A3(
         $rtfeldman$elm_css$Css$borderTop3,
         $rtfeldman$elm_css$Css$px(1),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.af
+        $author$project$Theme$theme.X
       ),
       A3(
         $rtfeldman$elm_css$Css$borderRight3,
         $rtfeldman$elm_css$Css$px(1),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.af
+        $author$project$Theme$theme.X
       ),
       A3(
         $rtfeldman$elm_css$Css$borderBottom3,
         $rtfeldman$elm_css$Css$px(1),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.af
+        $author$project$Theme$theme.X
       ),
       A4(
         $rtfeldman$elm_css$Css$borderRadius4,
@@ -20895,167 +21194,123 @@
       $rtfeldman$elm_css$Css$overflow($rtfeldman$elm_css$Css$auto)
     ]
   );
-  var $author$project$Msg$UserToggledBrightness = function(a) {
-    return { $: 16, a };
-  };
-  var $author$project$Msg$UserToggledCcBlue = function(a) {
-    return { $: 17, a };
-  };
-  var $author$project$Msg$UserToggledCcGreen = function(a) {
-    return { $: 18, a };
-  };
-  var $author$project$Msg$UserToggledCcRed = function(a) {
-    return { $: 19, a };
-  };
-  var $author$project$Msg$UserToggledContrast = function(a) {
-    return { $: 22, a };
-  };
-  var $author$project$Msg$UserToggledGamma = function(a) {
-    return { $: 35, a };
-  };
-  var $author$project$Msg$UserToggledHue = function(a) {
-    return { $: 38, a };
-  };
-  var $author$project$Msg$UserToggledSaturation = function(a) {
-    return { $: 45, a };
-  };
-  var $author$project$Msg$UserToggledVibrance = function(a) {
-    return { $: 50, a };
-  };
-  var $author$project$Msg$UserUpdatedBrightness = function(a) {
-    return { $: 53, a };
-  };
-  var $author$project$Msg$UserUpdatedCcBlue = function(a) {
-    return { $: 54, a };
-  };
-  var $author$project$Msg$UserUpdatedCcGreen = function(a) {
-    return { $: 55, a };
-  };
-  var $author$project$Msg$UserUpdatedCcRed = function(a) {
-    return { $: 56, a };
-  };
-  var $author$project$Msg$UserUpdatedContrast = function(a) {
-    return { $: 66, a };
-  };
-  var $author$project$Msg$UserUpdatedGamma = function(a) {
-    return { $: 67, a };
-  };
-  var $author$project$Msg$UserUpdatedHue = function(a) {
-    return { $: 68, a };
-  };
-  var $author$project$Msg$UserUpdatedSaturation = function(a) {
-    return { $: 73, a };
-  };
-  var $author$project$Msg$UserUpdatedVibrance = function(a) {
-    return { $: 76, a };
-  };
+  var $author$project$Msg$UserUpdatedFilterFloat = F2(
+    function(a, b) {
+      return { $: 36, a, b };
+    }
+  );
+  var $author$project$Msg$UserUpdatedFilterInt = F2(
+    function(a, b) {
+      return { $: 35, a, b };
+    }
+  );
   var $author$project$View$PageViewModal$colorAdjustToggleRanges = function(model) {
     return _List_fromArray(
       [
         {
-          C: model.dJ.dd,
-          n: $elm$core$String$fromInt(model.dJ.dc),
-          fW: "Brightness",
-          o: "255",
-          p: "-255",
-          q: $author$project$Msg$UserUpdatedBrightness,
-          F: $author$project$Msg$UserToggledBrightness,
-          r: $elm$core$Maybe$Nothing,
-          gW: $elm$core$String$fromInt(model.dJ.dc)
+          F: model.el.c4,
+          o: $elm$core$String$fromInt(model.el.bW),
+          f8: "Brightness",
+          l: "255",
+          m: "-255",
+          q: $author$project$Msg$UserUpdatedFilterInt(2),
+          I: 1,
+          s: $elm$core$Maybe$Nothing,
+          g8: $elm$core$String$fromInt(model.el.bW)
         },
         {
-          C: model.dJ.dt,
-          n: $elm$core$String$fromFloat(model.dJ.ds),
-          fW: "Contrast",
-          o: "4",
-          p: "0",
-          q: $author$project$Msg$UserUpdatedContrast,
-          F: $author$project$Msg$UserToggledContrast,
-          r: $elm$core$Maybe$Just("0.1"),
-          gW: $elm$core$String$fromFloat(model.dJ.ds)
+          F: model.el.dd,
+          o: $elm$core$String$fromFloat(model.el.b4),
+          f8: "Contrast",
+          l: "4",
+          m: "0",
+          q: $author$project$Msg$UserUpdatedFilterFloat(1),
+          I: 8,
+          s: $elm$core$Maybe$Just("0.1"),
+          g8: $elm$core$String$fromFloat(model.el.b4)
         },
         {
-          C: model.dJ.dP,
-          n: $elm$core$String$fromFloat(model.dJ.dO),
-          fW: "Gamma",
-          o: "4",
-          p: "0.1",
-          q: $author$project$Msg$UserUpdatedGamma,
-          F: $author$project$Msg$UserToggledGamma,
-          r: $elm$core$Maybe$Just("0.1"),
-          gW: $elm$core$String$fromFloat(model.dJ.dO)
+          F: model.el.dl,
+          o: $elm$core$String$fromFloat(model.el.ca),
+          f8: "Gamma",
+          l: "4",
+          m: "0.1",
+          q: $author$project$Msg$UserUpdatedFilterFloat(2),
+          I: 11,
+          s: $elm$core$Maybe$Just("0.1"),
+          g8: $elm$core$String$fromFloat(model.el.ca)
         },
         {
-          C: model.dJ.eO,
-          n: $elm$core$String$fromInt(model.dJ.eN),
-          fW: "Saturation",
-          o: "100",
-          p: "-100",
-          q: $author$project$Msg$UserUpdatedSaturation,
-          F: $author$project$Msg$UserToggledSaturation,
-          r: $elm$core$Maybe$Nothing,
-          gW: $elm$core$String$fromInt(model.dJ.eN)
+          F: model.el.dG,
+          o: $elm$core$String$fromInt(model.el.cH),
+          f8: "Saturation",
+          l: "100",
+          m: "-100",
+          q: $author$project$Msg$UserUpdatedFilterInt(11),
+          I: 19,
+          s: $elm$core$Maybe$Nothing,
+          g8: $elm$core$String$fromInt(model.el.cH)
         },
         {
-          C: model.dJ.ff,
-          n: $elm$core$String$fromInt(model.dJ.fe),
-          fW: "Vibrance",
-          o: "100",
-          p: "-100",
-          q: $author$project$Msg$UserUpdatedVibrance,
-          F: $author$project$Msg$UserToggledVibrance,
-          r: $elm$core$Maybe$Nothing,
-          gW: $elm$core$String$fromInt(model.dJ.fe)
+          F: model.el.dR,
+          o: $elm$core$String$fromInt(model.el.cU),
+          f8: "Vibrance",
+          l: "100",
+          m: "-100",
+          q: $author$project$Msg$UserUpdatedFilterInt(13),
+          I: 22,
+          s: $elm$core$Maybe$Nothing,
+          g8: $elm$core$String$fromInt(model.el.cU)
         },
         {
-          C: model.dJ.dX,
-          n: $elm$core$String$fromInt(model.dJ.dW),
-          fW: "Hue",
-          o: "100",
-          p: "-100",
-          q: $author$project$Msg$UserUpdatedHue,
-          F: $author$project$Msg$UserToggledHue,
-          r: $elm$core$Maybe$Nothing,
-          gW: $elm$core$String$fromInt(model.dJ.dW)
+          F: model.el.dn,
+          o: $elm$core$String$fromInt(model.el.ce),
+          f8: "Hue",
+          l: "100",
+          m: "-100",
+          q: $author$project$Msg$UserUpdatedFilterInt(8),
+          I: 13,
+          s: $elm$core$Maybe$Nothing,
+          g8: $elm$core$String$fromInt(model.el.ce)
         },
         {
-          C: model.dJ.dm,
-          n: $elm$core$String$fromInt(model.dJ.dl),
-          fW: "Red",
-          o: "100",
-          p: "-100",
-          q: $author$project$Msg$UserUpdatedCcRed,
-          F: $author$project$Msg$UserToggledCcRed,
-          r: $elm$core$Maybe$Nothing,
-          gW: $elm$core$String$fromInt(model.dJ.dl)
+          F: model.el.c7,
+          o: $elm$core$String$fromInt(model.el.bZ),
+          f8: "Red",
+          l: "100",
+          m: "-100",
+          q: $author$project$Msg$UserUpdatedFilterInt(5),
+          I: 4,
+          s: $elm$core$Maybe$Nothing,
+          g8: $elm$core$String$fromInt(model.el.bZ)
         },
         {
-          C: model.dJ.dk,
-          n: $elm$core$String$fromInt(model.dJ.dj),
-          fW: "Green",
-          o: "100",
-          p: "-100",
-          q: $author$project$Msg$UserUpdatedCcGreen,
-          F: $author$project$Msg$UserToggledCcGreen,
-          r: $elm$core$Maybe$Nothing,
-          gW: $elm$core$String$fromInt(model.dJ.dj)
+          F: model.el.c6,
+          o: $elm$core$String$fromInt(model.el.bY),
+          f8: "Green",
+          l: "100",
+          m: "-100",
+          q: $author$project$Msg$UserUpdatedFilterInt(4),
+          I: 3,
+          s: $elm$core$Maybe$Nothing,
+          g8: $elm$core$String$fromInt(model.el.bY)
         },
         {
-          C: model.dJ.di,
-          n: $elm$core$String$fromInt(model.dJ.dh),
-          fW: "Blue",
-          o: "100",
-          p: "-100",
-          q: $author$project$Msg$UserUpdatedCcBlue,
-          F: $author$project$Msg$UserToggledCcBlue,
-          r: $elm$core$Maybe$Nothing,
-          gW: $elm$core$String$fromInt(model.dJ.dh)
+          F: model.el.c5,
+          o: $elm$core$String$fromInt(model.el.bX),
+          f8: "Blue",
+          l: "100",
+          m: "-100",
+          q: $author$project$Msg$UserUpdatedFilterInt(3),
+          I: 2,
+          s: $elm$core$Maybe$Nothing,
+          g8: $elm$core$String$fromInt(model.el.bX)
         }
       ]
     );
   };
   var $author$project$Msg$UserToggledFilterGroup = function(a) {
-    return { $: 85, a };
+    return { $: 46, a };
   };
   var $rtfeldman$elm_css$Css$paddingBottom = $rtfeldman$elm_css$Css$prop1("padding-bottom");
   var $author$project$Styles$filterGroup = _List_fromArray(
@@ -21070,19 +21325,19 @@
         $rtfeldman$elm_css$Css$borderBottom3,
         $rtfeldman$elm_css$Css$px(1),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.af
+        $author$project$Theme$theme.X
       )
     ]
   );
   var $author$project$Styles$filterTitle = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.a_),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.aJ),
       $rtfeldman$elm_css$Css$fontWeight(
         $rtfeldman$elm_css$Css$int(600)
       ),
       $rtfeldman$elm_css$Css$textTransform($rtfeldman$elm_css$Css$uppercase),
       A2($rtfeldman$elm_css$Css$property, "letter-spacing", "0.08em"),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B),
       $rtfeldman$elm_css$Css$marginBottom(
         $rtfeldman$elm_css$Css$px(8)
       )
@@ -21118,7 +21373,7 @@
     ]
   );
   var $rtfeldman$elm_css$Css$borderLeft3 = $rtfeldman$elm_css$Css$prop3("border-left");
-  var $rtfeldman$elm_css$Css$inlineBlock = { n: 0, gW: "inline-block" };
+  var $rtfeldman$elm_css$Css$inlineBlock = { o: 0, g8: "inline-block" };
   var $author$project$Styles$filterTitleIcon = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$display($rtfeldman$elm_css$Css$inlineBlock),
@@ -21144,7 +21399,7 @@
         $rtfeldman$elm_css$Css$borderLeft3,
         $rtfeldman$elm_css$Css$px(6),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.A
+        $author$project$Theme$theme.B
       ),
       A2($rtfeldman$elm_css$Css$property, "transition", "transform 150ms ease")
     ]
@@ -21156,7 +21411,7 @@
   );
   var $author$project$View$PageViewModal$viewFilterGroup = F4(
     function(model, groupId, title, items) {
-      var isExpanded = A2($elm$core$Set$member, groupId, model.bp);
+      var isExpanded = A2($elm$core$Set$member, groupId, model.bu);
       var titleStyles = isExpanded ? $author$project$Styles$filterTitle : _Utils_ap($author$project$Styles$filterTitle, $author$project$Styles$filterTitleCollapsed);
       var iconStyles = isExpanded ? _Utils_ap($author$project$Styles$filterTitleIcon, $author$project$Styles$filterTitleIconExpanded) : $author$project$Styles$filterTitleIcon;
       return A2(
@@ -21208,13 +21463,9 @@
       );
     }
   );
-  var $rtfeldman$elm_css$Html$Styled$Attributes$boolProperty = F2(
-    function(key, bool) {
-      return A2(
-        $rtfeldman$elm_css$VirtualDom$Styled$property,
-        key,
-        $elm$json$Json$Encode$bool(bool)
-      );
+  var $author$project$Msg$UserToggledFilter = F2(
+    function(a, b) {
+      return { $: 15, a, b };
     }
   );
   var $rtfeldman$elm_css$Html$Styled$Attributes$checked = $rtfeldman$elm_css$Html$Styled$Attributes$boolProperty("checked");
@@ -21241,7 +21492,7 @@
       $rtfeldman$elm_css$Css$displayFlex,
       $rtfeldman$elm_css$Css$alignItems($rtfeldman$elm_css$Css$center),
       A2($rtfeldman$elm_css$Css$property, "gap", "8px"),
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.br),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.bw),
       $rtfeldman$elm_css$Css$marginBottom(
         $rtfeldman$elm_css$Css$px(8)
       )
@@ -21257,8 +21508,8 @@
   var $rtfeldman$elm_css$Css$right = $rtfeldman$elm_css$Css$prop1("right");
   var $author$project$Styles$filterValue = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.a_),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.aJ),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B),
       $rtfeldman$elm_css$Css$width(
         $rtfeldman$elm_css$Css$px(40)
       ),
@@ -21396,13 +21647,15 @@
                         _List_fromArray(
                           [
                             $rtfeldman$elm_css$Html$Styled$Attributes$type_("checkbox"),
-                            $rtfeldman$elm_css$Html$Styled$Attributes$checked(config.C),
-                            $rtfeldman$elm_css$Html$Styled$Events$onCheck(config.F)
+                            $rtfeldman$elm_css$Html$Styled$Attributes$checked(config.F),
+                            $rtfeldman$elm_css$Html$Styled$Events$onCheck(
+                              $author$project$Msg$UserToggledFilter(config.I)
+                            )
                           ]
                         ),
                         _List_Nil
                       ),
-                      $rtfeldman$elm_css$Html$Styled$text(config.fW)
+                      $rtfeldman$elm_css$Html$Styled$text(config.f8)
                     ]
                   )
                 ),
@@ -21415,14 +21668,14 @@
                   ),
                   _List_fromArray(
                     [
-                      $rtfeldman$elm_css$Html$Styled$text(config.n)
+                      $rtfeldman$elm_css$Html$Styled$text(config.o)
                     ]
                   )
                 )
               ]
             )
           ),
-          A5($author$project$View$PageViewModal$viewRangeInput, config.p, config.o, config.r, config.gW, config.q)
+          A5($author$project$View$PageViewModal$viewRangeInput, config.m, config.l, config.s, config.g8, config.q)
         ]
       )
     );
@@ -21440,15 +21693,11 @@
       )
     );
   };
-  var $author$project$Msg$UserToggledColormap = function(a) {
-    return { $: 20, a };
-  };
-  var $author$project$Msg$UserUpdatedColormapCenter = function(a) {
-    return { $: 57, a };
-  };
-  var $author$project$Msg$UserUpdatedColormapPreset = function(a) {
-    return { $: 58, a };
-  };
+  var $author$project$Msg$UserUpdatedFilterString = F2(
+    function(a, b) {
+      return { $: 37, a, b };
+    }
+  );
   var $rtfeldman$elm_css$Html$Styled$option = $rtfeldman$elm_css$Html$Styled$node("option");
   var $author$project$View$PageViewModal$colormapPresets = _List_fromArray(
     [
@@ -21517,8 +21766,8 @@
   };
   var $author$project$Styles$filterLabel = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.a_),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A)
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.aJ),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B)
     ]
   );
   var $author$project$View$PageViewModal$viewRangeRow = function(config) {
@@ -21549,7 +21798,7 @@
                   ),
                   _List_fromArray(
                     [
-                      $rtfeldman$elm_css$Html$Styled$text(config.fW)
+                      $rtfeldman$elm_css$Html$Styled$text(config.f8)
                     ]
                   )
                 ),
@@ -21562,14 +21811,14 @@
                   ),
                   _List_fromArray(
                     [
-                      $rtfeldman$elm_css$Html$Styled$text(config.n)
+                      $rtfeldman$elm_css$Html$Styled$text(config.o)
                     ]
                   )
                 )
               ]
             )
           ),
-          A5($author$project$View$PageViewModal$viewRangeInput, config.p, config.o, config.r, config.gW, config.q)
+          A5($author$project$View$PageViewModal$viewRangeInput, config.m, config.l, config.s, config.g8, config.q)
         ]
       )
     );
@@ -21588,10 +21837,10 @@
         $rtfeldman$elm_css$Css$border3,
         $rtfeldman$elm_css$Css$px(1),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.af
+        $author$project$Theme$theme.X
       ),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.ao),
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.a_)
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aa),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.aJ)
     ]
   );
   var $rtfeldman$elm_css$Html$Styled$select = $rtfeldman$elm_css$Html$Styled$node("select");
@@ -21611,7 +21860,7 @@
     }
   );
   var $author$project$View$PageViewModal$viewToggle = F3(
-    function(labelText, isChecked, onToggle) {
+    function(labelText, isChecked, toggle) {
       return A2(
         $rtfeldman$elm_css$Html$Styled$label,
         _List_fromArray(
@@ -21627,7 +21876,9 @@
                 [
                   $rtfeldman$elm_css$Html$Styled$Attributes$type_("checkbox"),
                   $rtfeldman$elm_css$Html$Styled$Attributes$checked(isChecked),
-                  $rtfeldman$elm_css$Html$Styled$Events$onCheck(onToggle)
+                  $rtfeldman$elm_css$Html$Styled$Events$onCheck(
+                    $author$project$Msg$UserToggledFilter(toggle)
+                  )
                 ]
               ),
               _List_Nil
@@ -21649,31 +21900,30 @@
           $author$project$View$PageViewModal$viewFilterRow(
             _List_fromArray(
               [
-                A3($author$project$View$PageViewModal$viewToggle, "Colormap", model.dJ.dq, $author$project$Msg$UserToggledColormap),
-                A3($author$project$View$PageViewModal$viewSelect, model.dJ.dr, $author$project$Msg$UserUpdatedColormapPreset, $author$project$View$PageViewModal$colormapPresets)
+                A3($author$project$View$PageViewModal$viewToggle, "Colormap", model.el.db, 5),
+                A3(
+                  $author$project$View$PageViewModal$viewSelect,
+                  model.el.b3,
+                  $author$project$Msg$UserUpdatedFilterString(0),
+                  $author$project$View$PageViewModal$colormapPresets
+                )
               ]
             )
           ),
           $author$project$View$PageViewModal$viewRangeRow(
             {
-              n: $elm$core$String$fromInt(model.dJ.dp),
-              fW: "Center",
-              o: "255",
-              p: "0",
-              q: $author$project$Msg$UserUpdatedColormapCenter,
-              r: $elm$core$Maybe$Nothing,
-              gW: $elm$core$String$fromInt(model.dJ.dp)
+              o: $elm$core$String$fromInt(model.el.b2),
+              f8: "Center",
+              l: "255",
+              m: "0",
+              q: $author$project$Msg$UserUpdatedFilterInt(6),
+              s: $elm$core$Maybe$Nothing,
+              g8: $elm$core$String$fromInt(model.el.b2)
             }
           )
         ]
       )
     );
-  };
-  var $author$project$Msg$UserToggledConvolution = function(a) {
-    return { $: 23, a };
-  };
-  var $author$project$Msg$UserUpdatedConvolutionPreset = function(a) {
-    return { $: 65, a };
   };
   var $author$project$View$PageViewModal$convolutionPresets = _List_fromArray(
     [
@@ -21742,8 +21992,13 @@
           $author$project$View$PageViewModal$viewFilterRow(
             _List_fromArray(
               [
-                A3($author$project$View$PageViewModal$viewToggle, "Kernel", model.dJ.du, $author$project$Msg$UserToggledConvolution),
-                A3($author$project$View$PageViewModal$viewSelect, model.dJ.dv, $author$project$Msg$UserUpdatedConvolutionPreset, $author$project$View$PageViewModal$convolutionPresets)
+                A3($author$project$View$PageViewModal$viewToggle, "Kernel", model.el.de, 9),
+                A3(
+                  $author$project$View$PageViewModal$viewSelect,
+                  model.el.b5,
+                  $author$project$Msg$UserUpdatedFilterString(3),
+                  $author$project$View$PageViewModal$convolutionPresets
+                )
               ]
             )
           )
@@ -21751,73 +22006,52 @@
       )
     );
   };
-  var $author$project$Msg$UserUpdatedAdaptiveOffset = function(a) {
-    return { $: 51, a };
-  };
   var $author$project$View$PageViewModal$adaptiveOffsetRange = function(model) {
     return {
-      n: $elm$core$String$fromInt(model.dJ.c_),
-      fW: "Offset",
-      o: "50",
-      p: "-50",
-      q: $author$project$Msg$UserUpdatedAdaptiveOffset,
-      r: $elm$core$Maybe$Just("1"),
-      gW: $elm$core$String$fromInt(model.dJ.c_)
+      o: $elm$core$String$fromInt(model.el.bR),
+      f8: "Offset",
+      l: "50",
+      m: "-50",
+      q: $author$project$Msg$UserUpdatedFilterInt(0),
+      s: $elm$core$Maybe$Just("1"),
+      g8: $elm$core$String$fromInt(model.el.bR)
     };
-  };
-  var $author$project$Msg$UserToggledAdaptiveThreshold = function(a) {
-    return { $: 15, a };
-  };
-  var $author$project$Msg$UserToggledNormalize = function(a) {
-    return { $: 43, a };
-  };
-  var $author$project$Msg$UserToggledUnsharp = function(a) {
-    return { $: 49, a };
-  };
-  var $author$project$Msg$UserUpdatedAdaptiveWindow = function(a) {
-    return { $: 52, a };
-  };
-  var $author$project$Msg$UserUpdatedNormalizeStrength = function(a) {
-    return { $: 71, a };
-  };
-  var $author$project$Msg$UserUpdatedUnsharpAmount = function(a) {
-    return { $: 75, a };
   };
   var $author$project$View$PageViewModal$enhancementToggleRanges = function(model) {
     return _List_fromArray(
       [
         {
-          C: model.dJ.el,
-          n: $elm$core$String$fromFloat(model.dJ.em),
-          fW: "Normalize",
-          o: "2",
-          p: "0",
-          q: $author$project$Msg$UserUpdatedNormalizeStrength,
-          F: $author$project$Msg$UserToggledNormalize,
-          r: $elm$core$Maybe$Just("0.1"),
-          gW: $elm$core$String$fromFloat(model.dJ.em)
+          F: model.el.dw,
+          o: $elm$core$String$fromFloat(model.el.cn),
+          f8: "Normalize",
+          l: "2",
+          m: "0",
+          q: $author$project$Msg$UserUpdatedFilterFloat(3),
+          I: 16,
+          s: $elm$core$Maybe$Just("0.1"),
+          g8: $elm$core$String$fromFloat(model.el.cn)
         },
         {
-          C: model.dJ.fc,
-          n: $elm$core$String$fromFloat(model.dJ.fb),
-          fW: "Unsharp",
-          o: "3",
-          p: "0",
-          q: $author$project$Msg$UserUpdatedUnsharpAmount,
-          F: $author$project$Msg$UserToggledUnsharp,
-          r: $elm$core$Maybe$Just("0.1"),
-          gW: $elm$core$String$fromFloat(model.dJ.fb)
+          F: model.el.dQ,
+          o: $elm$core$String$fromFloat(model.el.cS),
+          f8: "Unsharp",
+          l: "3",
+          m: "0",
+          q: $author$project$Msg$UserUpdatedFilterFloat(7),
+          I: 21,
+          s: $elm$core$Maybe$Just("0.1"),
+          g8: $elm$core$String$fromFloat(model.el.cS)
         },
         {
-          C: model.dJ.cZ,
-          n: $elm$core$String$fromInt(model.dJ.c$),
-          fW: "Adaptive",
-          o: "51",
-          p: "3",
-          q: $author$project$Msg$UserUpdatedAdaptiveWindow,
-          F: $author$project$Msg$UserToggledAdaptiveThreshold,
-          r: $elm$core$Maybe$Just("2"),
-          gW: $elm$core$String$fromInt(model.dJ.c$)
+          F: model.el.c_,
+          o: $elm$core$String$fromInt(model.el.bS),
+          f8: "Adaptive",
+          l: "51",
+          m: "3",
+          q: $author$project$Msg$UserUpdatedFilterInt(1),
+          I: 0,
+          s: $elm$core$Maybe$Just("2"),
+          g8: $elm$core$String$fromInt(model.el.bS)
         }
       ]
     );
@@ -21843,15 +22077,6 @@
         )
       )
     );
-  };
-  var $author$project$Msg$UserToggledMorph = function(a) {
-    return { $: 42, a };
-  };
-  var $author$project$Msg$UserUpdatedMorphKernel = function(a) {
-    return { $: 69, a };
-  };
-  var $author$project$Msg$UserUpdatedMorphOperation = function(a) {
-    return { $: 70, a };
   };
   var $author$project$View$PageViewModal$morphKernelOptions = _List_fromArray(
     [
@@ -21937,12 +22162,17 @@
           $author$project$View$PageViewModal$viewFilterRow(
             _List_fromArray(
               [
-                A3($author$project$View$PageViewModal$viewToggle, "Morph", model.dJ.ed, $author$project$Msg$UserToggledMorph),
-                A3($author$project$View$PageViewModal$viewSelect, model.dJ.ef, $author$project$Msg$UserUpdatedMorphOperation, $author$project$View$PageViewModal$morphOperationOptions),
+                A3($author$project$View$PageViewModal$viewToggle, "Morph", model.el.dt, 15),
                 A3(
                   $author$project$View$PageViewModal$viewSelect,
-                  $elm$core$String$fromInt(model.dJ.ee),
-                  $author$project$Msg$UserUpdatedMorphKernel,
+                  model.el.cm,
+                  $author$project$Msg$UserUpdatedFilterString(4),
+                  $author$project$View$PageViewModal$morphOperationOptions
+                ),
+                A3(
+                  $author$project$View$PageViewModal$viewSelect,
+                  $elm$core$String$fromInt(model.el.cl),
+                  $author$project$Msg$UserUpdatedFilterInt(9),
                   $author$project$View$PageViewModal$morphKernelOptions
                 )
               ]
@@ -21951,12 +22181,6 @@
         ]
       )
     );
-  };
-  var $author$project$Msg$UserToggledPca = function(a) {
-    return { $: 60, a };
-  };
-  var $author$project$Msg$UserUpdatedPcaMode = function(a) {
-    return { $: 61, a };
   };
   var $author$project$View$PageViewModal$pcaModes = _List_fromArray(
     [
@@ -22025,29 +22249,19 @@
           $author$project$View$PageViewModal$viewFilterRow(
             _List_fromArray(
               [
-                A3($author$project$View$PageViewModal$viewToggle, "PCA", model.dJ.ep, $author$project$Msg$UserToggledPca),
-                A3($author$project$View$PageViewModal$viewSelect, model.dJ.eq, $author$project$Msg$UserUpdatedPcaMode, $author$project$View$PageViewModal$pcaModes)
+                A3($author$project$View$PageViewModal$viewToggle, "PCA", model.el.dB, 17),
+                A3(
+                  $author$project$View$PageViewModal$viewSelect,
+                  model.el.cv,
+                  $author$project$Msg$UserUpdatedFilterString(5),
+                  $author$project$View$PageViewModal$pcaModes
+                )
               ]
             )
           )
         ]
       )
     );
-  };
-  var $author$project$Msg$UserToggledPseudoColor = function(a) {
-    return { $: 21, a };
-  };
-  var $author$project$Msg$UserUpdatedPseudoColorBlue = function(a) {
-    return { $: 64, a };
-  };
-  var $author$project$Msg$UserUpdatedPseudoColorGreen = function(a) {
-    return { $: 63, a };
-  };
-  var $author$project$Msg$UserUpdatedPseudoColorMode = function(a) {
-    return { $: 59, a };
-  };
-  var $author$project$Msg$UserUpdatedPseudoColorRed = function(a) {
-    return { $: 62, a };
   };
   var $author$project$View$PageViewModal$pseudoColorModes = _List_fromArray(
     [
@@ -22131,6 +22345,45 @@
       )
     ]
   );
+  var $author$project$Styles$filterColorInput = _List_fromArray(
+    [
+      $rtfeldman$elm_css$Css$width(
+        $rtfeldman$elm_css$Css$px(42)
+      ),
+      $rtfeldman$elm_css$Css$height(
+        $rtfeldman$elm_css$Css$px(28)
+      ),
+      $rtfeldman$elm_css$Css$padding(
+        $rtfeldman$elm_css$Css$px(0)
+      ),
+      $rtfeldman$elm_css$Css$borderRadius(
+        $rtfeldman$elm_css$Css$px(4)
+      ),
+      A3(
+        $rtfeldman$elm_css$Css$border3,
+        $rtfeldman$elm_css$Css$px(1),
+        $rtfeldman$elm_css$Css$solid,
+        $author$project$Theme$theme.X
+      ),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aa)
+    ]
+  );
+  var $author$project$View$PageViewModal$viewColorInput = F2(
+    function(colorValue, onChange) {
+      return A2(
+        $rtfeldman$elm_css$Html$Styled$input,
+        _List_fromArray(
+          [
+            $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$filterColorInput),
+            $rtfeldman$elm_css$Html$Styled$Attributes$type_("color"),
+            $rtfeldman$elm_css$Html$Styled$Attributes$value(colorValue),
+            $rtfeldman$elm_css$Html$Styled$Events$onInput(onChange)
+          ]
+        ),
+        _List_Nil
+      );
+    }
+  );
   var $author$project$View$PageViewModal$viewPseudoColorGroup = function(model) {
     return A4(
       $author$project$View$PageViewModal$viewFilterGroup,
@@ -22142,73 +22395,144 @@
           $author$project$View$PageViewModal$viewFilterRow(
             _List_fromArray(
               [
-                A3($author$project$View$PageViewModal$viewToggle, "Pseudo-color", model.dJ.ez, $author$project$Msg$UserToggledPseudoColor),
-                A3($author$project$View$PageViewModal$viewSelect, model.dJ.eB, $author$project$Msg$UserUpdatedPseudoColorMode, $author$project$View$PageViewModal$pseudoColorModes)
+                A3($author$project$View$PageViewModal$viewToggle, "Pseudo-color", model.el.dE, 18),
+                A3(
+                  $author$project$View$PageViewModal$viewSelect,
+                  model.el.cy,
+                  $author$project$Msg$UserUpdatedFilterString(6),
+                  $author$project$View$PageViewModal$pseudoColorModes
+                )
               ]
             )
           ),
           $author$project$View$PageViewModal$viewRangeRow(
             {
-              n: $elm$core$String$fromFloat(model.dJ.eC),
-              fW: "Red Weight",
-              o: "2",
-              p: "0",
-              q: $author$project$Msg$UserUpdatedPseudoColorRed,
-              r: $elm$core$Maybe$Just("0.01"),
-              gW: $elm$core$String$fromFloat(model.dJ.eC)
+              o: $elm$core$String$fromFloat(model.el.cz),
+              f8: "Red Weight",
+              l: "2",
+              m: "0",
+              q: $author$project$Msg$UserUpdatedFilterFloat(6),
+              s: $elm$core$Maybe$Just("0.01"),
+              g8: $elm$core$String$fromFloat(model.el.cz)
             }
           ),
           $author$project$View$PageViewModal$viewRangeRow(
             {
-              n: $elm$core$String$fromFloat(model.dJ.eA),
-              fW: "Green Weight",
-              o: "2",
-              p: "0",
-              q: $author$project$Msg$UserUpdatedPseudoColorGreen,
-              r: $elm$core$Maybe$Just("0.01"),
-              gW: $elm$core$String$fromFloat(model.dJ.eA)
+              o: $elm$core$String$fromFloat(model.el.cx),
+              f8: "Green Weight",
+              l: "2",
+              m: "0",
+              q: $author$project$Msg$UserUpdatedFilterFloat(5),
+              s: $elm$core$Maybe$Just("0.01"),
+              g8: $elm$core$String$fromFloat(model.el.cx)
             }
           ),
           $author$project$View$PageViewModal$viewRangeRow(
             {
-              n: $elm$core$String$fromFloat(model.dJ.ey),
-              fW: "Blue Weight",
-              o: "2",
-              p: "0",
-              q: $author$project$Msg$UserUpdatedPseudoColorBlue,
-              r: $elm$core$Maybe$Just("0.01"),
-              gW: $elm$core$String$fromFloat(model.dJ.ey)
+              o: $elm$core$String$fromFloat(model.el.cw),
+              f8: "Blue Weight",
+              l: "2",
+              m: "0",
+              q: $author$project$Msg$UserUpdatedFilterFloat(4),
+              s: $elm$core$Maybe$Just("0.01"),
+              g8: $elm$core$String$fromFloat(model.el.cw)
             }
+          ),
+          $author$project$View$PageViewModal$viewFilterRow(
+            _List_fromArray(
+              [
+                A3($author$project$View$PageViewModal$viewToggle, "Replace Color", model.el.c9, 6)
+              ]
+            )
+          ),
+          $author$project$View$PageViewModal$viewFilterRow(
+            _List_fromArray(
+              [
+                A2(
+                  $rtfeldman$elm_css$Html$Styled$span,
+                  _List_fromArray(
+                    [
+                      $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$filterLabel)
+                    ]
+                  ),
+                  _List_fromArray(
+                    [
+                      $rtfeldman$elm_css$Html$Styled$text("Source")
+                    ]
+                  )
+                ),
+                A2(
+                  $author$project$View$PageViewModal$viewColorInput,
+                  model.el.b$,
+                  $author$project$Msg$UserUpdatedFilterString(1)
+                ),
+                A2(
+                  $rtfeldman$elm_css$Html$Styled$span,
+                  _List_fromArray(
+                    [
+                      $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$filterLabel)
+                    ]
+                  ),
+                  _List_fromArray(
+                    [
+                      $rtfeldman$elm_css$Html$Styled$text("Target")
+                    ]
+                  )
+                ),
+                A2(
+                  $author$project$View$PageViewModal$viewColorInput,
+                  model.el.b0,
+                  $author$project$Msg$UserUpdatedFilterString(2)
+                )
+              ]
+            )
+          ),
+          $author$project$View$PageViewModal$viewRangeRow(
+            {
+              o: $elm$core$String$fromInt(model.el.b1),
+              f8: "Tolerance",
+              l: "255",
+              m: "0",
+              q: $author$project$Msg$UserUpdatedFilterInt(7),
+              s: $elm$core$Maybe$Just("1"),
+              g8: $elm$core$String$fromInt(model.el.b1)
+            }
+          ),
+          $author$project$View$PageViewModal$viewRangeRow(
+            {
+              o: $elm$core$String$fromFloat(model.el.b_),
+              f8: "Strength",
+              l: "1",
+              m: "0",
+              q: $author$project$Msg$UserUpdatedFilterFloat(0),
+              s: $elm$core$Maybe$Just("0.01"),
+              g8: $elm$core$String$fromFloat(model.el.b_)
+            }
+          ),
+          $author$project$View$PageViewModal$viewFilterRow(
+            _List_fromArray(
+              [
+                A3($author$project$View$PageViewModal$viewToggle, "Preserve Luminance", model.el.da, 7)
+              ]
+            )
           )
         ]
       )
     );
   };
-  var $author$project$Msg$UserToggledGrayscale = function(a) {
-    return { $: 37, a };
-  };
-  var $author$project$Msg$UserToggledInvert = function(a) {
-    return { $: 39, a };
-  };
-  var $author$project$Msg$UserToggledThreshold = function(a) {
-    return { $: 47, a };
-  };
-  var $author$project$Msg$UserUpdatedThreshold = function(a) {
-    return { $: 74, a };
-  };
   var $author$project$View$PageViewModal$toneToggleRanges = function(model) {
     return _List_fromArray(
       [
         {
-          C: model.dJ.e3,
-          n: $elm$core$String$fromInt(model.dJ.e2),
-          fW: "Threshold",
-          o: "255",
-          p: "0",
-          q: $author$project$Msg$UserUpdatedThreshold,
-          F: $author$project$Msg$UserToggledThreshold,
-          r: $elm$core$Maybe$Nothing,
-          gW: $elm$core$String$fromInt(model.dJ.e2)
+          F: model.el.dP,
+          o: $elm$core$String$fromInt(model.el.cP),
+          f8: "Threshold",
+          l: "255",
+          m: "0",
+          q: $author$project$Msg$UserUpdatedFilterInt(12),
+          I: 20,
+          s: $elm$core$Maybe$Nothing,
+          g8: $elm$core$String$fromInt(model.el.cP)
         }
       ]
     );
@@ -22219,8 +22543,8 @@
       function(_v0) {
         var labelText = _v0.a;
         var isChecked = _v0.b;
-        var onToggle = _v0.c;
-        return A3($author$project$View$PageViewModal$viewToggle, labelText, isChecked, onToggle);
+        var toggle = _v0.c;
+        return A3($author$project$View$PageViewModal$viewToggle, labelText, isChecked, toggle);
       },
       items
     );
@@ -22235,8 +22559,8 @@
         $author$project$View$PageViewModal$viewToggleRows(
           _List_fromArray(
             [
-              _Utils_Tuple3("Grayscale", model.dJ.dT, $author$project$Msg$UserToggledGrayscale),
-              _Utils_Tuple3("Invert", model.dJ.d3, $author$project$Msg$UserToggledInvert)
+              _Utils_Tuple3("Grayscale", model.el.dm, 12),
+              _Utils_Tuple3("Invert", model.el.$7, 14)
             ]
           )
         ),
@@ -22248,20 +22572,14 @@
       )
     );
   };
-  var $author$project$Msg$UserToggledFlip = function(a) {
-    return { $: 36, a };
-  };
   var $author$project$View$PageViewModal$viewMirrorRow = function(model) {
     return $author$project$View$PageViewModal$viewFilterRow(
       _List_fromArray(
         [
-          A3($author$project$View$PageViewModal$viewToggle, "Mirror", model.dJ.dK, $author$project$Msg$UserToggledFlip)
+          A3($author$project$View$PageViewModal$viewToggle, "Mirror", model.el.di, 10)
         ]
       )
     );
-  };
-  var $author$project$Msg$UserUpdatedRotation = function(a) {
-    return { $: 72, a };
   };
   var $author$project$Styles$filterRangeHeaderRight = _List_fromArray(
     [
@@ -22272,30 +22590,30 @@
   );
   var $author$project$Styles$filterResetButton = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.dN),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.eo),
       A2(
         $rtfeldman$elm_css$Css$padding2,
         $rtfeldman$elm_css$Css$px(2),
         $rtfeldman$elm_css$Css$px(6)
       ),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.an),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aq),
       A3(
         $rtfeldman$elm_css$Css$border3,
         $rtfeldman$elm_css$Css$px(1),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.af
+        $author$project$Theme$theme.X
       ),
       $rtfeldman$elm_css$Css$borderRadius(
         $rtfeldman$elm_css$Css$px(3)
       ),
       $rtfeldman$elm_css$Css$cursor($rtfeldman$elm_css$Css$pointer),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B),
       A2(
         $rtfeldman$elm_css$Css$pseudoClass,
         "hover",
         _List_fromArray(
           [
-            $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.af)
+            $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.X)
           ]
         )
       )
@@ -22352,7 +22670,7 @@
                         _List_fromArray(
                           [
                             $rtfeldman$elm_css$Html$Styled$text(
-                              $elm$core$String$fromInt(model.dJ.eL) + "\xB0"
+                              $elm$core$String$fromInt(model.el.cD) + "\xB0"
                             )
                           ]
                         )
@@ -22364,7 +22682,7 @@
                             $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$filterResetButton),
                             $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
                             $rtfeldman$elm_css$Html$Styled$Events$onClick(
-                              $author$project$Msg$UserUpdatedRotation("0")
+                              A2($author$project$Msg$UserUpdatedFilterInt, 10, "0")
                             )
                           ]
                         ),
@@ -22385,8 +22703,8 @@
             "-180",
             "180",
             $elm$core$Maybe$Just("1"),
-            $elm$core$String$fromInt(model.dJ.eL),
-            $author$project$Msg$UserUpdatedRotation
+            $elm$core$String$fromInt(model.el.cD),
+            $author$project$Msg$UserUpdatedFilterInt(10)
           )
         ]
       )
@@ -22469,11 +22787,9 @@
       var currentPage = A2(
         $elm$core$Maybe$andThen,
         function(index) {
-          return $elm$core$List$head(
-            A2($elm$core$List$drop, index, model.b8)
-          );
+          return A2($author$project$Model$getPageAt, index, model);
         },
-        model.S
+        model.V
       );
       var hasChoices = A2(
         $elm$core$Maybe$withDefault,
@@ -22481,13 +22797,13 @@
         A2(
           $elm$core$Maybe$map,
           function(page) {
-            return $elm$core$List$length(page.dZ) > 1;
+            return $elm$core$List$length(page.ew) > 1;
           },
           currentPage
         )
       );
-      var viewerStyles = hasChoices ? modalStyles.bK : _Utils_ap(modalStyles.bK, $author$project$Styles$modalViewerOuterLeft);
-      var bodyStyles = hasChoices ? modalStyles.bP : modalStyles.c9;
+      var viewerStyles = hasChoices ? modalStyles.bP : _Utils_ap(modalStyles.bP, $author$project$Styles$modalViewerOuterLeft);
+      var bodyStyles = hasChoices && model.cu ? modalStyles.bp : hasChoices ? _Utils_ap(modalStyles.bp, $author$project$Styles$modalBodyWithChoicesNoSidebar) : model.cu ? modalStyles.d0 : _Utils_ap(modalStyles.d0, $author$project$Styles$modalBodyNoSidebar);
       return A2(
         $rtfeldman$elm_css$Html$Styled$div,
         _List_fromArray(
@@ -22496,101 +22812,52 @@
           ]
         ),
         (function() {
-          var _v0 = _Utils_Tuple2(hasChoices, currentPage);
-          if (_v0.a && !_v0.b.$) {
-            var page = _v0.b.a;
-            return _List_fromArray(
-              [
-                A2($author$project$View$PageViewModal$viewImageChoicesSidebar, page.dZ, model.al),
-                $author$project$View$PageViewModal$viewModalViewer(viewerStyles),
-                $author$project$View$PageViewModal$viewModalSidebar(model)
-              ]
-            );
+          var _v0 = _Utils_Tuple3(hasChoices, currentPage, model.cu);
+          if (!_v0.c) {
+            if (_v0.a && !_v0.b.$) {
+              var page = _v0.b.a;
+              return _List_fromArray(
+                [
+                  A2($author$project$View$PageViewModal$viewImageChoicesSidebar, page.ew, model.ao),
+                  $author$project$View$PageViewModal$viewModalViewer(viewerStyles)
+                ]
+              );
+            } else {
+              return _List_fromArray(
+                [
+                  $author$project$View$PageViewModal$viewModalViewer(viewerStyles)
+                ]
+              );
+            }
           } else {
-            return _List_fromArray(
-              [
-                $author$project$View$PageViewModal$viewModalViewer(viewerStyles),
-                $author$project$View$PageViewModal$viewModalSidebar(model)
-              ]
-            );
+            if (_v0.a && !_v0.b.$) {
+              var page = _v0.b.a;
+              return _List_fromArray(
+                [
+                  A2($author$project$View$PageViewModal$viewImageChoicesSidebar, page.ew, model.ao),
+                  $author$project$View$PageViewModal$viewModalViewer(viewerStyles),
+                  $author$project$View$PageViewModal$viewModalSidebar(model)
+                ]
+              );
+            } else {
+              return _List_fromArray(
+                [
+                  $author$project$View$PageViewModal$viewModalViewer(viewerStyles),
+                  $author$project$View$PageViewModal$viewModalSidebar(model)
+                ]
+              );
+            }
           }
         })()
       );
     }
   );
-  var $author$project$Msg$UserClickedClosePageView = { $: 26 };
-  var $author$project$Msg$UserClickedPageViewNext = { $: 32 };
-  var $author$project$Msg$UserClickedPageViewPrev = { $: 31 };
-  var $author$project$Msg$UserClickedSaveFilteredImage = { $: 27 };
-  var $author$project$Msg$UserToggledPageViewFullscreen = { $: 28 };
-  var $author$project$Styles$canvasToolbarButton = _List_fromArray(
-    [
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.an),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.ah),
-      A3(
-        $rtfeldman$elm_css$Css$border3,
-        $rtfeldman$elm_css$Css$px(1),
-        $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.ah
-      ),
-      $rtfeldman$elm_css$Css$width(
-        $rtfeldman$elm_css$Css$pct(100)
-      ),
-      $rtfeldman$elm_css$Css$height(
-        $rtfeldman$elm_css$Css$px(40)
-      ),
-      $rtfeldman$elm_css$Css$displayFlex,
-      $rtfeldman$elm_css$Css$alignItems($rtfeldman$elm_css$Css$center),
-      $rtfeldman$elm_css$Css$justifyContent($rtfeldman$elm_css$Css$center),
-      $rtfeldman$elm_css$Css$padding(
-        $rtfeldman$elm_css$Css$px(4)
-      ),
-      $rtfeldman$elm_css$Css$cursor($rtfeldman$elm_css$Css$pointer),
-      A2(
-        $rtfeldman$elm_css$Css$pseudoClass,
-        "focus-visible",
-        _List_fromArray(
-          [
-            A3(
-              $rtfeldman$elm_css$Css$outline3,
-              $rtfeldman$elm_css$Css$px(2),
-              $rtfeldman$elm_css$Css$solid,
-              $author$project$Theme$theme.bM
-            ),
-            A2($rtfeldman$elm_css$Css$property, "outline-offset", "2px")
-          ]
-        )
-      ),
-      A2(
-        $rtfeldman$elm_css$Css$pseudoClass,
-        "hover",
-        _List_fromArray(
-          [
-            $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.an)
-          ]
-        )
-      )
-    ]
-  );
-  var $rtfeldman$elm_css$Css$default = { d: 0, gW: "default" };
-  var $rtfeldman$elm_css$Css$opacity = $rtfeldman$elm_css$Css$prop1("opacity");
-  var $author$project$Styles$canvasToolbarButtonDisabled = _List_fromArray(
-    [
-      $rtfeldman$elm_css$Css$opacity(
-        $rtfeldman$elm_css$Css$num(0.4)
-      ),
-      $rtfeldman$elm_css$Css$cursor($rtfeldman$elm_css$Css$default),
-      A2(
-        $rtfeldman$elm_css$Css$pseudoClass,
-        "hover",
-        _List_fromArray(
-          [
-            $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.an)
-          ]
-        )
-      )
-    ]
-  );
+  var $author$project$Msg$UserClickedClosePageView = { $: 18 };
+  var $author$project$Msg$UserClickedPageViewNext = { $: 25 };
+  var $author$project$Msg$UserClickedPageViewPrev = { $: 24 };
+  var $author$project$Msg$UserClickedSaveFilteredImage = { $: 19 };
+  var $author$project$Msg$UserToggledPageViewFullscreen = { $: 20 };
+  var $author$project$Msg$UserToggledPageViewSidebar = { $: 21 };
   var $author$project$View$PageViewModal$currentPageLabelFor = function(model) {
     return A2(
       $elm$core$Maybe$withDefault,
@@ -22598,51 +22865,35 @@
       A2(
         $elm$core$Maybe$map,
         function($) {
-          return $.fW;
+          return $.f8;
         },
         A2(
           $elm$core$Maybe$andThen,
           function(index) {
-            return $elm$core$List$head(
-              A2($elm$core$List$drop, index, model.b8)
-            );
+            return A2($author$project$Model$getPageAt, index, model);
           },
-          model.S
+          model.V
         )
       )
     );
   };
-  var $rtfeldman$elm_css$Html$Styled$Attributes$disabled = $rtfeldman$elm_css$Html$Styled$Attributes$boolProperty("disabled");
-  var $rtfeldman$elm_css$Svg$Styled$Attributes$d = $rtfeldman$elm_css$VirtualDom$Styled$attribute("d");
-  var $rtfeldman$elm_css$Svg$Styled$Attributes$fill = $rtfeldman$elm_css$VirtualDom$Styled$attribute("fill");
-  var $rtfeldman$elm_css$Svg$Styled$Attributes$height = $rtfeldman$elm_css$VirtualDom$Styled$attribute("height");
-  var $rtfeldman$elm_css$VirtualDom$Styled$NodeNS = F4(
-    function(a, b, c, d) {
-      return { $: 1, a, b, c, d };
-    }
+  var $author$project$View$Icons$downloadSelection = A2(
+    $author$project$View$Icons$icon,
+    "0 0 448 512",
+    _List_fromArray(
+      [
+        A2(
+          $rtfeldman$elm_css$Svg$Styled$path,
+          _List_fromArray(
+            [
+              $rtfeldman$elm_css$Svg$Styled$Attributes$d("M114.2 320L224 430 333.8 320H280c-13.3 0-24-10.7-24-24V176H192V296c0 13.3-10.7 24-24 24H114.2zM224 480c-11.5 0-22.5-4.6-30.6-12.7L77.6 351.2C68.9 342.5 64 330.7 64 318.4c0-25.6 20.8-46.4 46.4-46.4H144V176c0-26.5 21.5-48 48-48h64c26.5 0 48 21.5 48 48v96h33.6c25.6 0 46.4 20.8 46.4 46.4c0 12.3-4.9 24.1-13.6 32.8L254.6 467.3c-8.1 8.1-19.1 12.7-30.6 12.7zM32 96a32 32 0 1 1 0-64 32 32 0 1 1 0 64zm96 0a32 32 0 1 1 0-64 32 32 0 1 1 0 64zm64-32a32 32 0 1 1 64 0 32 32 0 1 1 -64 0zM320 96a32 32 0 1 1 0-64 32 32 0 1 1 0 64zm64-32a32 32 0 1 1 64 0 32 32 0 1 1 -64 0z")
+            ]
+          ),
+          _List_Nil
+        )
+      ]
+    )
   );
-  var $rtfeldman$elm_css$VirtualDom$Styled$nodeNS = $rtfeldman$elm_css$VirtualDom$Styled$NodeNS;
-  var $rtfeldman$elm_css$Svg$Styled$node = $rtfeldman$elm_css$VirtualDom$Styled$nodeNS("http://www.w3.org/2000/svg");
-  var $rtfeldman$elm_css$Svg$Styled$svg = $rtfeldman$elm_css$Svg$Styled$node("svg");
-  var $rtfeldman$elm_css$Svg$Styled$Attributes$viewBox = $rtfeldman$elm_css$VirtualDom$Styled$attribute("viewBox");
-  var $rtfeldman$elm_css$Svg$Styled$Attributes$width = $rtfeldman$elm_css$VirtualDom$Styled$attribute("width");
-  var $author$project$View$Icons$icon = F2(
-    function(viewBoxValue, children) {
-      return A2(
-        $rtfeldman$elm_css$Svg$Styled$svg,
-        _List_fromArray(
-          [
-            $rtfeldman$elm_css$Svg$Styled$Attributes$viewBox(viewBoxValue),
-            $rtfeldman$elm_css$Svg$Styled$Attributes$width("100%"),
-            $rtfeldman$elm_css$Svg$Styled$Attributes$height("100%"),
-            $rtfeldman$elm_css$Svg$Styled$Attributes$fill("currentColor")
-          ]
-        ),
-        children
-      );
-    }
-  );
-  var $rtfeldman$elm_css$Svg$Styled$path = $rtfeldman$elm_css$Svg$Styled$node("path");
   var $author$project$View$Icons$fromFullscreen = A2(
     $author$project$View$Icons$icon,
     "0 0 512 512",
@@ -22660,41 +22911,68 @@
       ]
     )
   );
-  var $author$project$View$PageViewModal$manifestTitleFor = function(model) {
-    var manifestTitle = function(manifest2) {
-      return A2(
-        $author$project$IIIF$Language$extractLabelFromLanguageMap,
-        0,
-        $author$project$IIIF$Manifest$toLabel(manifest2)
-      );
-    };
-    var _v0 = model.L;
+  var $author$project$View$Icons$hideSidebar = A2(
+    $author$project$View$Icons$icon,
+    "0 0 640 512",
+    _List_fromArray(
+      [
+        A2(
+          $rtfeldman$elm_css$Svg$Styled$path,
+          _List_fromArray(
+            [
+              $rtfeldman$elm_css$Svg$Styled$Attributes$d("M24 64c13.3 0 24 10.7 24 24l0 336c0 13.3-10.7 24-24 24s-24-10.7-24-24L0 88C0 74.7 10.7 64 24 64zm217 71c9.4 9.4 9.4 24.6 0 33.9l-63 63 284.1 0-63-63c-9.4-9.4-9.4-24.6 0-33.9s24.6-9.4 33.9 0L537 239c9.4 9.4 9.4 24.6 0 33.9L433 377c-9.4 9.4-24.6 9.4-33.9 0s-9.4-24.6 0-33.9l63-63-284.1 0 63 63c9.4 9.4 9.4 24.6 0 33.9s-24.6 9.4-33.9 0L103 273c-9.4-9.4-9.4-24.6 0-33.9L207 135c9.4-9.4 24.6-9.4 33.9 0zM640 88V424c0 13.3-10.7 24-24 24s-24-10.7-24-24V88c0-13.3 10.7-24 24-24s24 10.7 24 24z")
+            ]
+          ),
+          _List_Nil
+        )
+      ]
+    )
+  );
+  var $author$project$Model$currentManifest = function(model) {
+    var _v0 = model.O;
     switch (_v0.$) {
       case 2:
         var manifest = _v0.a;
-        return manifestTitle(manifest);
+        return $elm$core$Maybe$Just(manifest);
       case 3:
-        var _v1 = model.aM;
+        var _v1 = model.aR;
         if (_v1.$ === 2) {
           var manifest = _v1.a;
-          return manifestTitle(manifest);
+          return $elm$core$Maybe$Just(manifest);
         } else {
-          return "";
+          return $elm$core$Maybe$Nothing;
         }
       default:
-        return "";
+        return $elm$core$Maybe$Nothing;
     }
+  };
+  var $author$project$View$PageViewModal$manifestTitleFor = function(model) {
+    return A2(
+      $elm$core$Maybe$withDefault,
+      "",
+      A2(
+        $elm$core$Maybe$map,
+        function(m) {
+          return A2(
+            $author$project$IIIF$Language$extractLabelFromLanguageMap,
+            8,
+            $author$project$IIIF$Manifest$toLabel(m)
+          );
+        },
+        $author$project$Model$currentManifest(model)
+      )
+    );
   };
   var $author$project$Styles$modalSubtitle = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.V),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aO)
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.Z),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aD)
     ]
   );
   var $author$project$Styles$modalSubtitleMuted = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.br),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aO)
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.bw),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aD)
     ]
   );
   var $author$project$Styles$modalTitleStack = _List_fromArray(
@@ -22738,7 +23016,23 @@
       ]
     )
   );
-  var $rtfeldman$elm_css$Html$Styled$Attributes$title = $rtfeldman$elm_css$Html$Styled$Attributes$stringProperty("title");
+  var $author$project$View$Icons$showSidebar = A2(
+    $author$project$View$Icons$icon,
+    "0 0 512 512",
+    _List_fromArray(
+      [
+        A2(
+          $rtfeldman$elm_css$Svg$Styled$path,
+          _List_fromArray(
+            [
+              $rtfeldman$elm_css$Svg$Styled$Attributes$d("M288 80V432H64c-8.8 0-16-7.2-16-16V96c0-8.8 7.2-16 16-16H288zM512 96c0-35.3-28.7-64-64-64H64C28.7 32 0 60.7 0 96V416c0 35.3 28.7 64 64 64H448c35.3 0 64-28.7 64-64V96zm-64 24c0 13.3-10.7 24-24 24H376c-13.3 0-24-10.7-24-24s10.7-24 24-24h48c13.3 0 24 10.7 24 24zm-24 72c13.3 0 24 10.7 24 24s-10.7 24-24 24H376c-13.3 0-24-10.7-24-24s10.7-24 24-24h48zm24 120c0 13.3-10.7 24-24 24H376c-13.3 0-24-10.7-24-24s10.7-24 24-24h48c13.3 0 24 10.7 24 24z")
+            ]
+          ),
+          _List_Nil
+        )
+      ]
+    )
+  );
   var $author$project$View$Icons$toFullscreen = A2(
     $author$project$View$Icons$icon,
     "0 0 512 512",
@@ -22757,53 +23051,31 @@
     )
   );
   var $author$project$View$PageViewModal$viewModalHeader = function(model) {
-    var viewNavButton = F4(
-      function(label, icon, msg, isDisabled) {
-        var buttonStyles = isDisabled ? _Utils_ap($author$project$Styles$canvasToolbarButton, $author$project$Styles$canvasToolbarButtonDisabled) : $author$project$Styles$canvasToolbarButton;
-        var buttonAttrs = isDisabled ? _List_fromArray(
-          [
-            $rtfeldman$elm_css$Html$Styled$Attributes$css(buttonStyles),
-            $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
-            $rtfeldman$elm_css$Html$Styled$Attributes$disabled(true),
-            $rtfeldman$elm_css$Html$Styled$Attributes$title(label)
-          ]
-        ) : _List_fromArray(
-          [
-            $rtfeldman$elm_css$Html$Styled$Attributes$css(buttonStyles),
-            $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
-            $rtfeldman$elm_css$Html$Styled$Events$onClick(msg),
-            $rtfeldman$elm_css$Html$Styled$Attributes$title(label)
-          ]
-        );
-        return A2(
-          $rtfeldman$elm_css$Html$Styled$button,
-          buttonAttrs,
-          _List_fromArray(
-            [icon]
-          )
-        );
-      }
-    );
     var pageLabel = $author$project$View$PageViewModal$currentPageLabelFor(model);
     var manifestTitle = $author$project$View$PageViewModal$manifestTitleFor(model);
-    var currentIndex = model.S;
-    var nextDisabled = (function() {
-      if (!currentIndex.$) {
-        var index = currentIndex.a;
-        var pageCount = $elm$core$List$length(model.b8);
-        return _Utils_cmp(index, pageCount - 1) > -1;
+    var _v0 = model.cu ? _Utils_Tuple2($author$project$View$Icons$hideSidebar, "Hide filters") : _Utils_Tuple2($author$project$View$Icons$showSidebar, "Show filters");
+    var sidebarIcon = _v0.a;
+    var sidebarLabel = _v0.b;
+    var _v1 = (function() {
+      var _v2 = model.V;
+      if (!_v2.$) {
+        var index = _v2.a;
+        return _Utils_Tuple2(
+          index <= 0,
+          _Utils_cmp(
+            index,
+            $elm$core$List$length(model.dA) - 1
+          ) > -1
+        );
       } else {
-        return true;
+        return _Utils_Tuple2(true, true);
       }
     })();
-    var prevDisabled = (function() {
-      if (!currentIndex.$) {
-        var index = currentIndex.a;
-        return index <= 0;
-      } else {
-        return true;
-      }
-    })();
+    var prevDisabled = _v1.a;
+    var nextDisabled = _v1.b;
+    var _v3 = model.cs ? _Utils_Tuple2($author$project$View$Icons$fromFullscreen, "Exit fullscreen") : _Utils_Tuple2($author$project$View$Icons$toFullscreen, "Fullscreen");
+    var fullscreenIcon = _v3.a;
+    var fullscreenLabel = _v3.b;
     return A2(
       $rtfeldman$elm_css$Html$Styled$div,
       _List_fromArray(
@@ -22882,56 +23154,53 @@
             ),
             _List_fromArray(
               [
-                A4(viewNavButton, "Previous Page", $author$project$View$Icons$prevPage, $author$project$Msg$UserClickedPageViewPrev, prevDisabled),
-                A4(viewNavButton, "Next Page", $author$project$View$Icons$nextPage, $author$project$Msg$UserClickedPageViewNext, nextDisabled),
-                A2(
-                  $rtfeldman$elm_css$Html$Styled$button,
-                  _List_fromArray(
-                    [
-                      $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$canvasToolbarButton),
-                      $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
-                      $rtfeldman$elm_css$Html$Styled$Events$onClick($author$project$Msg$UserClickedSaveFilteredImage),
-                      $rtfeldman$elm_css$Html$Styled$Attributes$title("Save filtered image")
-                    ]
-                  ),
-                  _List_fromArray(
-                    [
-                      $rtfeldman$elm_css$Html$Styled$text("Save current view")
-                    ]
-                  )
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: $author$project$View$Icons$prevPage,
+                    eC: model.b9,
+                    f8: "Previous Page",
+                    dz: prevDisabled ? $elm$core$Maybe$Nothing : $elm$core$Maybe$Just($author$project$Msg$UserClickedPageViewPrev)
+                  }
                 ),
-                A2(
-                  $rtfeldman$elm_css$Html$Styled$button,
-                  _List_fromArray(
-                    [
-                      $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$canvasToolbarButton),
-                      $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
-                      $rtfeldman$elm_css$Html$Styled$Events$onClick($author$project$Msg$UserToggledPageViewFullscreen),
-                      $rtfeldman$elm_css$Html$Styled$Attributes$title(
-                        model.b6 ? "Exit Fullscreen" : "Fullscreen"
-                      )
-                    ]
-                  ),
-                  _List_fromArray(
-                    [
-                      model.b6 ? $author$project$View$Icons$fromFullscreen : $author$project$View$Icons$toFullscreen
-                    ]
-                  )
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: $author$project$View$Icons$nextPage,
+                    eC: model.b9,
+                    f8: "Next Page",
+                    dz: nextDisabled ? $elm$core$Maybe$Nothing : $elm$core$Maybe$Just($author$project$Msg$UserClickedPageViewNext)
+                  }
                 ),
-                A2(
-                  $rtfeldman$elm_css$Html$Styled$button,
-                  _List_fromArray(
-                    [
-                      $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$modalClose),
-                      $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
-                      $rtfeldman$elm_css$Html$Styled$Events$onClick($author$project$Msg$UserClickedClosePageView)
-                    ]
-                  ),
-                  _List_fromArray(
-                    [
-                      $rtfeldman$elm_css$Html$Styled$text("Close")
-                    ]
-                  )
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: $author$project$View$Icons$downloadSelection,
+                    eC: model.b9,
+                    f8: "Save view",
+                    dz: $elm$core$Maybe$Just($author$project$Msg$UserClickedSaveFilteredImage)
+                  }
+                ),
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: sidebarIcon,
+                    eC: model.b9,
+                    f8: sidebarLabel,
+                    dz: $elm$core$Maybe$Just($author$project$Msg$UserToggledPageViewSidebar)
+                  }
+                ),
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: fullscreenIcon,
+                    eC: model.b9,
+                    f8: fullscreenLabel,
+                    dz: $elm$core$Maybe$Just($author$project$Msg$UserToggledPageViewFullscreen)
+                  }
+                ),
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: $author$project$View$Icons$close,
+                    eC: model.b9,
+                    f8: "Close",
+                    dz: $elm$core$Maybe$Just($author$project$Msg$UserClickedClosePageView)
+                  }
                 )
               ]
             )
@@ -22944,12 +23213,12 @@
     return A2(
       $author$project$View$Helpers$viewIf,
       (function() {
-        var modalStyles = $author$project$View$PageViewModal$modalStylesFor(model.b6);
+        var modalStyles = $author$project$View$PageViewModal$modalStylesFor(model.cs);
         return A2(
           $rtfeldman$elm_css$Html$Styled$div,
           _List_fromArray(
             [
-              $rtfeldman$elm_css$Html$Styled$Attributes$css(modalStyles.b5)
+              $rtfeldman$elm_css$Html$Styled$Attributes$css(modalStyles.cr)
             ]
           ),
           _List_fromArray(
@@ -22958,7 +23227,7 @@
                 $rtfeldman$elm_css$Html$Styled$div,
                 _List_fromArray(
                   [
-                    $rtfeldman$elm_css$Html$Styled$Attributes$css(modalStyles.b1)
+                    $rtfeldman$elm_css$Html$Styled$Attributes$css(modalStyles.ck)
                   ]
                 ),
                 _List_fromArray(
@@ -22972,13 +23241,13 @@
           )
         );
       })(),
-      model.b7
+      model.ct
     );
   };
   var $author$project$Styles$requiredStatement = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.br),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.bw),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B),
       $rtfeldman$elm_css$Css$lineHeight(
         $rtfeldman$elm_css$Css$num(1.4)
       ),
@@ -22988,7 +23257,7 @@
   );
   var $author$project$IIIF$Manifest$toRequiredStatement = $author$project$IIIF$Manifest$withManifest(
     function($) {
-      return $.eJ;
+      return $.e4;
     }
   );
   var $author$project$View$viewRequiredStatement = function(model) {
@@ -22998,7 +23267,7 @@
         return A2(
           $author$project$View$Helpers$viewMaybe,
           function(statement) {
-            var valueText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 8, statement.gW);
+            var valueText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 8, statement.g8);
             return A2(
               $author$project$View$Helpers$viewIf,
               A2(
@@ -23019,19 +23288,12 @@
       $author$project$View$currentManifest(model)
     );
   };
-  var $author$project$Msg$UserToggledContents = { $: 24 };
-  var $author$project$Msg$UserToggledMetadata = { $: 40 };
-  var $author$project$Msg$UserToggledThumbnails = { $: 46 };
+  var $author$project$Msg$UserToggledContents = { $: 16 };
+  var $author$project$Msg$UserToggledMetadata = { $: 28 };
+  var $author$project$Msg$UserToggledThumbnails = { $: 33 };
   var $author$project$View$Sidebar$isSidebarVisible = function(state) {
     return !!state;
   };
-  var $author$project$Styles$sidebarPaneHidden = _List_fromArray(
-    [
-      A2($rtfeldman$elm_css$Css$property, "opacity", "0"),
-      A2($rtfeldman$elm_css$Css$property, "pointer-events", "none"),
-      A2($rtfeldman$elm_css$Css$property, "visibility", "hidden")
-    ]
-  );
   var $author$project$Styles$sidebarPanel = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$width(
@@ -23046,7 +23308,7 @@
         $rtfeldman$elm_css$Css$border3,
         $rtfeldman$elm_css$Css$px(1),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.ah
+        $author$project$Theme$theme.au
       ),
       A4(
         $rtfeldman$elm_css$Css$borderRadius4,
@@ -23055,42 +23317,11 @@
         $rtfeldman$elm_css$Css$px(6),
         $rtfeldman$elm_css$Css$px(0)
       ),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.bx),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.bC),
       $rtfeldman$elm_css$Css$overflow($rtfeldman$elm_css$Css$hidden)
     ]
   );
   var $author$project$Styles$sidebarPanelHidden = $author$project$Styles$panelHidden;
-  var $author$project$Styles$sidebarTabButton = _List_fromArray(
-    [
-      $rtfeldman$elm_css$Css$flex(
-        $rtfeldman$elm_css$Css$num(1)
-      ),
-      $rtfeldman$elm_css$Css$backgroundColor($rtfeldman$elm_css$Css$transparent),
-      A3(
-        $rtfeldman$elm_css$Css$border3,
-        $rtfeldman$elm_css$Css$px(0),
-        $rtfeldman$elm_css$Css$solid,
-        $rtfeldman$elm_css$Css$transparent
-      ),
-      A2(
-        $rtfeldman$elm_css$Css$padding2,
-        $rtfeldman$elm_css$Css$px(10),
-        $rtfeldman$elm_css$Css$px(12)
-      ),
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.br),
-      $rtfeldman$elm_css$Css$textTransform($rtfeldman$elm_css$Css$uppercase),
-      $rtfeldman$elm_css$Css$cursor($rtfeldman$elm_css$Css$pointer),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A)
-    ]
-  );
-  var $author$project$Styles$sidebarTabButtonActive = _List_fromArray(
-    [
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.ao),
-      $rtfeldman$elm_css$Css$fontWeight(
-        $rtfeldman$elm_css$Css$int(600)
-      )
-    ]
-  );
   var $author$project$Styles$sidebarTabs = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$displayFlex,
@@ -23098,7 +23329,7 @@
         $rtfeldman$elm_css$Css$border3,
         $rtfeldman$elm_css$Css$px(1),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.an
+        $author$project$Theme$theme.aq
       ),
       A4(
         $rtfeldman$elm_css$Css$borderRadius4,
@@ -23107,8 +23338,13 @@
         $rtfeldman$elm_css$Css$px(0),
         $rtfeldman$elm_css$Css$px(0)
       ),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.an)
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aq)
     ]
+  );
+  var $author$project$Styles$styleIf = F3(
+    function(condition, additional, base) {
+      return condition ? _Utils_ap(base, additional) : base;
+    }
   );
   var $author$project$Styles$contentsPanel = _List_fromArray(
     [
@@ -23131,48 +23367,23 @@
       ]
     )
   );
-  var $author$project$View$Sidebar$viewContentsEmpty = A2(
+  var $author$project$View$Sidebar$viewContentsEmptyBody = A2(
     $rtfeldman$elm_css$Html$Styled$div,
     _List_fromArray(
       [
-        $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsPanel)
+        $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsEmpty)
       ]
     ),
     _List_fromArray(
       [
-        A2(
-          $rtfeldman$elm_css$Html$Styled$div,
-          _List_fromArray(
-            [
-              $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsTitle)
-            ]
-          ),
-          _List_fromArray(
-            [
-              $rtfeldman$elm_css$Html$Styled$text("Contents")
-            ]
-          )
-        ),
-        A2(
-          $rtfeldman$elm_css$Html$Styled$div,
-          _List_fromArray(
-            [
-              $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsEmpty)
-            ]
-          ),
-          _List_fromArray(
-            [
-              $rtfeldman$elm_css$Html$Styled$text("No contents available.")
-            ]
-          )
-        )
+        $rtfeldman$elm_css$Html$Styled$text("No contents available.")
       ]
     )
   );
   var $author$project$Styles$contentsList = $author$project$Styles$listReset;
   var $author$project$Msg$UserClickedRange = F2(
     function(a, b) {
-      return { $: 34, a, b };
+      return { $: 27, a, b };
     }
   );
   var $author$project$Styles$contentsButton = _List_fromArray(
@@ -23189,14 +23400,14 @@
       ),
       $rtfeldman$elm_css$Css$textAlign($rtfeldman$elm_css$Css$left),
       $rtfeldman$elm_css$Css$cursor($rtfeldman$elm_css$Css$pointer),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aO),
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.V),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aD),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.Z),
       A2(
         $rtfeldman$elm_css$Css$pseudoClass,
         "hover",
         _List_fromArray(
           [
-            $rtfeldman$elm_css$Css$color($author$project$Theme$theme.bM)
+            $rtfeldman$elm_css$Css$color($author$project$Theme$theme.bi)
           ]
         )
       )
@@ -23226,37 +23437,22 @@
         $rtfeldman$elm_css$Css$border3,
         $rtfeldman$elm_css$Css$px(1),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.ah
-      ),
-      $rtfeldman$elm_css$Css$borderRadius(
-        $rtfeldman$elm_css$Css$px(6)
+        $author$project$Theme$theme.au
       ),
       $rtfeldman$elm_css$Css$padding(
         $rtfeldman$elm_css$Css$px(8)
       ),
       $rtfeldman$elm_css$Css$marginTop(
         $rtfeldman$elm_css$Css$px(6)
-      ),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.an)
-    ]
-  );
-  var $author$project$Styles$contentsMetaItem = _List_fromArray(
-    [
-      $rtfeldman$elm_css$Css$marginBottom(
-        $rtfeldman$elm_css$Css$px(6)
       )
     ]
   );
-  var $author$project$Styles$contentsMetaLabel = $author$project$Styles$metaLabel;
-  var $author$project$Styles$contentsMetaValue = $author$project$Styles$metaValue;
-  var $author$project$View$Sidebar$viewRangeMetadataItem = function(entry) {
-    var valueText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, entry.gW);
-    var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, entry.fW);
+  var $author$project$View$Sidebar$metadataEntry = function(entry) {
     return A2(
       $rtfeldman$elm_css$Html$Styled$div,
       _List_fromArray(
         [
-          $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsMetaItem)
+          $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$metadataItem)
         ]
       ),
       _List_fromArray(
@@ -23265,12 +23461,14 @@
             $rtfeldman$elm_css$Html$Styled$div,
             _List_fromArray(
               [
-                $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsMetaLabel)
+                $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$metadataLabel)
               ]
             ),
             _List_fromArray(
               [
-                $rtfeldman$elm_css$Html$Styled$text(labelText)
+                $rtfeldman$elm_css$Html$Styled$text(
+                  A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, entry.f8)
+                )
               ]
             )
           ),
@@ -23278,10 +23476,12 @@
             $rtfeldman$elm_css$Html$Styled$div,
             _List_fromArray(
               [
-                $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsMetaValue)
+                $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$metadataValue)
               ]
             ),
-            $author$project$View$HtmlRenderer$renderHtml(valueText)
+            $author$project$View$HtmlRenderer$renderHtml(
+              A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, entry.g8)
+            )
           )
         ]
       )
@@ -23297,7 +23497,7 @@
               $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsMeta)
             ]
           ),
-          A2($elm$core$List$map, $author$project$View$Sidebar$viewRangeMetadataItem, metadata)
+          A2($elm$core$List$map, $author$project$View$Sidebar$metadataEntry, metadata)
         )
       ]
     );
@@ -23336,15 +23536,15 @@
   var $author$project$View$Sidebar$viewRangeNode = F3(
     function(model, rangeIndexMap, range) {
       var metadataBlock = _Utils_eq(
-        model.eS,
-        $elm$core$Maybe$Just(range.fQ)
-      ) ? $author$project$View$Sidebar$viewRangeMetadata(range.cI) : _List_Nil;
+        model.fa,
+        $elm$core$Maybe$Just(range.f2)
+      ) ? $author$project$View$Sidebar$viewRangeMetadata(range.ds) : _List_Nil;
       var maybeIndex = A2(
         $elm$core$Maybe$withDefault,
         $elm$core$Maybe$Nothing,
-        A2($elm$core$Dict$get, range.fQ, rangeIndexMap)
+        A2($elm$core$Dict$get, range.f2, rangeIndexMap)
       );
-      var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, range.fW);
+      var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, range.f8);
       var labelNode = (function() {
         if (!maybeIndex.$) {
           var index = maybeIndex.a;
@@ -23357,7 +23557,7 @@
                 $rtfeldman$elm_css$Html$Styled$Events$onClick(
                   A2(
                     $author$project$Msg$UserClickedRange,
-                    range.fQ,
+                    range.f2,
                     $elm$core$Maybe$Just(index)
                   )
                 )
@@ -23379,7 +23579,7 @@
                 $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsButton),
                 $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
                 $rtfeldman$elm_css$Html$Styled$Events$onClick(
-                  A2($author$project$Msg$UserClickedRange, range.fQ, $elm$core$Maybe$Nothing)
+                  A2($author$project$Msg$UserClickedRange, range.f2, $elm$core$Maybe$Nothing)
                 )
               ]
             ),
@@ -23393,7 +23593,7 @@
           );
         }
       })();
-      var children = A3($author$project$View$Sidebar$viewRangeItems, model, rangeIndexMap, range.d5);
+      var children = A3($author$project$View$Sidebar$viewRangeItems, model, rangeIndexMap, range.eE);
       return A2(
         $rtfeldman$elm_css$Html$Styled$li,
         _List_fromArray(
@@ -23426,65 +23626,453 @@
       );
     }
   );
-  var $author$project$View$Sidebar$viewContentsContent = function(model) {
-    var maybeManifest = (function() {
-      var _v2 = model.L;
-      switch (_v2.$) {
-        case 2:
-          var manifest2 = _v2.a;
-          return $elm$core$Maybe$Just(manifest2);
-        case 3:
-          var _v3 = model.aM;
-          if (_v3.$ === 2) {
-            var manifest2 = _v3.a;
-            return $elm$core$Maybe$Just(manifest2);
+  var $author$project$View$Sidebar$viewContentsIndexBody = F2(
+    function(model, manifest) {
+      var _v0 = $author$project$IIIF$Manifest$toRanges(manifest);
+      if (!_v0.$) {
+        var list = _v0.a;
+        return $elm$core$List$isEmpty(list) ? $author$project$View$Sidebar$viewContentsEmptyBody : A3($author$project$View$Sidebar$viewRangeList, model, model.e_, list);
+      } else {
+        return $author$project$View$Sidebar$viewContentsEmptyBody;
+      }
+    }
+  );
+  var $author$project$Msg$UserSelectedContentsIndex = { $: 29 };
+  var $author$project$Msg$UserSelectedContentsPages = { $: 30 };
+  var $author$project$Styles$contentsViewButton = _List_fromArray(
+    [
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aq),
+      A3(
+        $rtfeldman$elm_css$Css$border3,
+        $rtfeldman$elm_css$Css$px(1),
+        $rtfeldman$elm_css$Css$solid,
+        $author$project$Theme$theme.X
+      ),
+      $rtfeldman$elm_css$Css$borderRadius(
+        $rtfeldman$elm_css$Css$px(6)
+      ),
+      A2(
+        $rtfeldman$elm_css$Css$padding2,
+        $rtfeldman$elm_css$Css$px(4),
+        $rtfeldman$elm_css$Css$px(10)
+      ),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.aJ),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B),
+      $rtfeldman$elm_css$Css$cursor($rtfeldman$elm_css$Css$pointer)
+    ]
+  );
+  var $author$project$Styles$contentsViewButtonActive = _List_fromArray(
+    [
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aa),
+      $rtfeldman$elm_css$Css$borderColor($author$project$Theme$theme.bi),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aD)
+    ]
+  );
+  var $author$project$Styles$contentsViewTabs = _List_fromArray(
+    [
+      $rtfeldman$elm_css$Css$displayFlex,
+      A2($rtfeldman$elm_css$Css$property, "gap", "8px"),
+      $rtfeldman$elm_css$Css$marginBottom(
+        $rtfeldman$elm_css$Css$px(12)
+      )
+    ]
+  );
+  var $author$project$View$Sidebar$viewContentsToggle = F2(
+    function(viewMode, contentsView) {
+      return A2(
+        $rtfeldman$elm_css$Html$Styled$div,
+        _List_fromArray(
+          [
+            $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsViewTabs)
+          ]
+        ),
+        _List_fromArray(
+          [
+            A2(
+              $rtfeldman$elm_css$Html$Styled$button,
+              _List_fromArray(
+                [
+                  $rtfeldman$elm_css$Html$Styled$Attributes$css(
+                    A3($author$project$Styles$styleIf, !contentsView, $author$project$Styles$contentsViewButtonActive, $author$project$Styles$contentsViewButton)
+                  ),
+                  $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
+                  $rtfeldman$elm_css$Html$Styled$Events$onClick($author$project$Msg$UserSelectedContentsIndex)
+                ]
+              ),
+              _List_fromArray(
+                [
+                  $rtfeldman$elm_css$Html$Styled$text("Index")
+                ]
+              )
+            ),
+            A2(
+              $rtfeldman$elm_css$Html$Styled$button,
+              _List_fromArray(
+                [
+                  $rtfeldman$elm_css$Html$Styled$Attributes$css(
+                    A3($author$project$Styles$styleIf, contentsView === 1, $author$project$Styles$contentsViewButtonActive, $author$project$Styles$contentsViewButton)
+                  ),
+                  $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
+                  $rtfeldman$elm_css$Html$Styled$Events$onClick($author$project$Msg$UserSelectedContentsPages)
+                ]
+              ),
+              _List_fromArray(
+                [
+                  $rtfeldman$elm_css$Html$Styled$text(
+                    (function() {
+                      if (!viewMode) {
+                        return "On this page";
+                      } else {
+                        return "On these pages";
+                      }
+                    })()
+                  )
+                ]
+              )
+            )
+          ]
+        )
+      );
+    }
+  );
+  var $author$project$View$Sidebar$currentCanvasId = F2(
+    function(model, manifest) {
+      return A2(
+        $elm$core$Maybe$map,
+        function($) {
+          return $.f2;
+        },
+        A2(
+          $elm$core$Maybe$andThen,
+          function(index) {
+            return $elm$core$List$head(
+              A2(
+                $elm$core$List$drop,
+                index,
+                $author$project$IIIF$Manifest$toCanvases(manifest)
+              )
+            );
+          },
+          model.V
+        )
+      );
+    }
+  );
+  var $author$project$View$Sidebar$rangeContainsCanvas = F2(
+    function(canvasId, range) {
+      return A2(
+        $elm$core$List$any,
+        $author$project$View$Sidebar$rangeItemContainsCanvas(canvasId),
+        range.eE
+      );
+    }
+  );
+  var $author$project$View$Sidebar$rangeItemContainsCanvas = F2(
+    function(canvasId, item) {
+      if (!item.$) {
+        var idValue = item.a;
+        return _Utils_eq(idValue, canvasId);
+      } else {
+        var range = item.a;
+        return A2($author$project$View$Sidebar$rangeContainsCanvas, canvasId, range);
+      }
+    }
+  );
+  var $author$project$View$Sidebar$rangesForCanvasInRange = F2(
+    function(canvasId, range) {
+      var nested = A2(
+        $elm$core$List$concatMap,
+        function(item) {
+          if (!item.$) {
+            return _List_Nil;
           } else {
-            return $elm$core$Maybe$Nothing;
+            var child = item.a;
+            return A2($author$project$View$Sidebar$rangesForCanvasInRange, canvasId, child);
           }
-        default:
-          return $elm$core$Maybe$Nothing;
+        },
+        range.eE
+      );
+      return A2($author$project$View$Sidebar$rangeContainsCanvas, canvasId, range) ? A2($elm$core$List$cons, range, nested) : nested;
+    }
+  );
+  var $author$project$View$Sidebar$rangesForCanvas = F2(
+    function(canvasId, ranges) {
+      return A2(
+        $elm$core$List$concatMap,
+        $author$project$View$Sidebar$rangesForCanvasInRange(canvasId),
+        ranges
+      );
+    }
+  );
+  var $author$project$View$Sidebar$viewOnThisPageEmptyBody = A2(
+    $rtfeldman$elm_css$Html$Styled$div,
+    _List_fromArray(
+      [
+        $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsEmpty)
+      ]
+    ),
+    _List_fromArray(
+      [
+        $rtfeldman$elm_css$Html$Styled$text("No ranges for this page.")
+      ]
+    )
+  );
+  var $author$project$View$Sidebar$rangeCanvasIds = function(items) {
+    var step = F2(
+      function(pending, acc) {
+        step:
+          while (true) {
+            if (!pending.b) {
+              return $elm$core$List$reverse(acc);
+            } else {
+              if (!pending.a.b) {
+                var restStacks = pending.b;
+                var $temp$pending = restStacks, $temp$acc = acc;
+                pending = $temp$pending;
+                acc = $temp$acc;
+                continue step;
+              } else {
+                var _v1 = pending.a;
+                var item = _v1.a;
+                var rest = _v1.b;
+                var restStacks = pending.b;
+                if (!item.$) {
+                  var idValue = item.a;
+                  var $temp$pending = A2($elm$core$List$cons, rest, restStacks), $temp$acc = A2($elm$core$List$cons, idValue, acc);
+                  pending = $temp$pending;
+                  acc = $temp$acc;
+                  continue step;
+                } else {
+                  var range = item.a;
+                  var $temp$pending = A2(
+                    $elm$core$List$cons,
+                    range.eE,
+                    A2($elm$core$List$cons, rest, restStacks)
+                  ), $temp$acc = acc;
+                  pending = $temp$pending;
+                  acc = $temp$acc;
+                  continue step;
+                }
+              }
+            }
+          }
+      }
+    );
+    return A2(
+      step,
+      _List_fromArray(
+        [items]
+      ),
+      _List_Nil
+    );
+  };
+  var $author$project$View$Sidebar$rangeCanvasLabels = F2(
+    function(canvasLabelMap, range) {
+      return A2(
+        $elm$core$List$filterMap,
+        function(idValue) {
+          return A2($elm$core$Dict$get, idValue, canvasLabelMap);
+        },
+        $author$project$View$Sidebar$rangeCanvasIds(range.eE)
+      );
+    }
+  );
+  var $author$project$View$Sidebar$viewOtpRangeItem = F3(
+    function(model, canvasLabelMap, range) {
+      var metadataBlock = $author$project$View$Sidebar$viewRangeMetadata(range.ds);
+      var maybeIndex = A2(
+        $elm$core$Maybe$withDefault,
+        $elm$core$Maybe$Nothing,
+        A2($elm$core$Dict$get, range.f2, model.e_)
+      );
+      var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, range.f8);
+      var canvasLabels = A2($author$project$View$Sidebar$rangeCanvasLabels, canvasLabelMap, range);
+      var firstLabel = $elm$core$List$head(canvasLabels);
+      var lastLabel = $elm$core$List$head(
+        $elm$core$List$reverse(canvasLabels)
+      );
+      var rangePrefix = (function() {
+        var _v1 = _Utils_Tuple2(firstLabel, lastLabel);
+        if (!_v1.a.$) {
+          if (!_v1.b.$) {
+            var first = _v1.a.a;
+            var last = _v1.b.a;
+            return _Utils_eq(first, last) ? "[" + (first + "] ") : "[" + (first + ("-" + (last + "] ")));
+          } else {
+            var first = _v1.a.a;
+            var _v2 = _v1.b;
+            return "[" + (first + "] ");
+          }
+        } else {
+          if (!_v1.b.$) {
+            var _v3 = _v1.a;
+            var last = _v1.b.a;
+            return "[" + (last + "] ");
+          } else {
+            return "";
+          }
+        }
+      })();
+      var labelNode = (function() {
+        if (!maybeIndex.$) {
+          var index = maybeIndex.a;
+          return A2(
+            $rtfeldman$elm_css$Html$Styled$button,
+            _List_fromArray(
+              [
+                $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsButton),
+                $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
+                $rtfeldman$elm_css$Html$Styled$Events$onClick(
+                  A2(
+                    $author$project$Msg$UserClickedRange,
+                    range.f2,
+                    $elm$core$Maybe$Just(index)
+                  )
+                )
+              ]
+            ),
+            _List_fromArray(
+              [
+                $rtfeldman$elm_css$Html$Styled$text(
+                  $elm$core$String$isEmpty(labelText) ? rangePrefix + "[Untitled range]" : _Utils_ap(rangePrefix, labelText)
+                )
+              ]
+            )
+          );
+        } else {
+          return A2(
+            $rtfeldman$elm_css$Html$Styled$button,
+            _List_fromArray(
+              [
+                $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsButton),
+                $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
+                $rtfeldman$elm_css$Html$Styled$Events$onClick(
+                  A2($author$project$Msg$UserClickedRange, range.f2, $elm$core$Maybe$Nothing)
+                )
+              ]
+            ),
+            _List_fromArray(
+              [
+                $rtfeldman$elm_css$Html$Styled$text(
+                  $elm$core$String$isEmpty(labelText) ? rangePrefix + "[Untitled range]" : _Utils_ap(rangePrefix, labelText)
+                )
+              ]
+            )
+          );
+        }
+      })();
+      return A2(
+        $rtfeldman$elm_css$Html$Styled$li,
+        _List_fromArray(
+          [
+            $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsItem)
+          ]
+        ),
+        A2($elm$core$List$cons, labelNode, metadataBlock)
+      );
+    }
+  );
+  var $author$project$View$Sidebar$viewOnThisPageBody = F2(
+    function(model, manifest) {
+      var _v0 = A2($author$project$View$Sidebar$currentCanvasId, model, manifest);
+      if (!_v0.$) {
+        var canvasId = _v0.a;
+        var _v1 = $author$project$IIIF$Manifest$toRanges(manifest);
+        if (!_v1.$) {
+          var list = _v1.a;
+          var matches = A2($author$project$View$Sidebar$rangesForCanvas, canvasId, list);
+          if ($elm$core$List$isEmpty(matches)) {
+            return $author$project$View$Sidebar$viewOnThisPageEmptyBody;
+          } else {
+            var canvasLabelMap = $elm$core$Dict$fromList(
+              A2(
+                $elm$core$List$map,
+                function(canvas) {
+                  return _Utils_Tuple2(
+                    canvas.f2,
+                    $author$project$IIIF$Manifest$canvasLabel(canvas)
+                  );
+                },
+                $author$project$IIIF$Manifest$toCanvases(manifest)
+              )
+            );
+            return A2(
+              $rtfeldman$elm_css$Html$Styled$ul,
+              _List_fromArray(
+                [
+                  $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsList)
+                ]
+              ),
+              A2(
+                $elm$core$List$map,
+                A2($author$project$View$Sidebar$viewOtpRangeItem, model, canvasLabelMap),
+                matches
+              )
+            );
+          }
+        } else {
+          return $author$project$View$Sidebar$viewOnThisPageEmptyBody;
+        }
+      } else {
+        return $author$project$View$Sidebar$viewOnThisPageEmptyBody;
+      }
+    }
+  );
+  var $author$project$View$Sidebar$viewContentsContent = function(model) {
+    var maybeManifest = $author$project$Model$currentManifest(model);
+    var body = (function() {
+      var _v0 = _Utils_Tuple2(model.dc, maybeManifest);
+      if (!_v0.a) {
+        if (!_v0.b.$) {
+          var _v1 = _v0.a;
+          var manifest = _v0.b.a;
+          return A2($author$project$View$Sidebar$viewContentsIndexBody, model, manifest);
+        } else {
+          var _v2 = _v0.a;
+          var _v3 = _v0.b;
+          return $author$project$View$Sidebar$viewContentsEmptyBody;
+        }
+      } else {
+        if (!_v0.b.$) {
+          var _v4 = _v0.a;
+          var manifest = _v0.b.a;
+          return A2($author$project$View$Sidebar$viewOnThisPageBody, model, manifest);
+        } else {
+          var _v5 = _v0.a;
+          var _v6 = _v0.b;
+          return $author$project$View$Sidebar$viewOnThisPageEmptyBody;
+        }
       }
     })();
-    if (!maybeManifest.$) {
-      var manifest = maybeManifest.a;
-      var ranges = $author$project$IIIF$Manifest$toRanges(manifest);
-      if (!ranges.$) {
-        var list = ranges.a;
-        return $elm$core$List$isEmpty(list) ? $author$project$View$Sidebar$viewContentsEmpty : A2(
-          $rtfeldman$elm_css$Html$Styled$div,
-          _List_fromArray(
-            [
-              $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsPanel)
-            ]
+    return A2(
+      $rtfeldman$elm_css$Html$Styled$div,
+      _List_fromArray(
+        [
+          $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsPanel)
+        ]
+      ),
+      _List_fromArray(
+        [
+          A2(
+            $rtfeldman$elm_css$Html$Styled$div,
+            _List_fromArray(
+              [
+                $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsTitle)
+              ]
+            ),
+            _List_fromArray(
+              [
+                $rtfeldman$elm_css$Html$Styled$text("Contents")
+              ]
+            )
           ),
-          _List_fromArray(
-            [
-              A2(
-                $rtfeldman$elm_css$Html$Styled$div,
-                _List_fromArray(
-                  [
-                    $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$contentsTitle)
-                  ]
-                ),
-                _List_fromArray(
-                  [
-                    $rtfeldman$elm_css$Html$Styled$text("Contents")
-                  ]
-                )
-              ),
-              A3($author$project$View$Sidebar$viewRangeList, model, model.eD, list)
-            ]
-          )
-        );
-      } else {
-        return $author$project$View$Sidebar$viewContentsEmpty;
-      }
-    } else {
-      return $author$project$View$Sidebar$viewContentsEmpty;
-    }
+          A2($author$project$View$Sidebar$viewContentsToggle, model.bN, model.dc),
+          body
+        ]
+      )
+    );
   };
   var $author$project$View$Sidebar$homepageLinkBlock = function(page) {
-    var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, page.fW);
     return A2(
       $rtfeldman$elm_css$Html$Styled$div,
       _List_Nil,
@@ -23494,14 +24082,16 @@
             $rtfeldman$elm_css$Html$Styled$a,
             _List_fromArray(
               [
-                $rtfeldman$elm_css$Html$Styled$Attributes$href(page.fQ),
+                $rtfeldman$elm_css$Html$Styled$Attributes$href(page.f2),
                 $rtfeldman$elm_css$Html$Styled$Attributes$target("_blank"),
                 $rtfeldman$elm_css$Html$Styled$Attributes$rel("noopener noreferrer")
               ]
             ),
             _List_fromArray(
               [
-                $rtfeldman$elm_css$Html$Styled$text(labelText)
+                $rtfeldman$elm_css$Html$Styled$text(
+                  A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 8, page.f8)
+                )
               ]
             )
           )
@@ -23555,47 +24145,9 @@
       return _List_Nil;
     }
   };
-  var $author$project$View$Sidebar$metadataEntry = function(entry) {
-    var valueText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, entry.gW);
-    var labelText = A2($author$project$IIIF$Language$extractLabelFromLanguageMap, 0, entry.fW);
-    return A2(
-      $rtfeldman$elm_css$Html$Styled$div,
-      _List_fromArray(
-        [
-          $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$metadataItem)
-        ]
-      ),
-      _List_fromArray(
-        [
-          A2(
-            $rtfeldman$elm_css$Html$Styled$div,
-            _List_fromArray(
-              [
-                $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$metadataLabel)
-              ]
-            ),
-            _List_fromArray(
-              [
-                $rtfeldman$elm_css$Html$Styled$text(labelText)
-              ]
-            )
-          ),
-          A2(
-            $rtfeldman$elm_css$Html$Styled$div,
-            _List_fromArray(
-              [
-                $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$metadataValue)
-              ]
-            ),
-            $author$project$View$HtmlRenderer$renderHtml(valueText)
-          )
-        ]
-      )
-    );
-  };
   var $author$project$IIIF$Manifest$toMetadata = $author$project$IIIF$Manifest$withManifest(
     function($) {
-      return $.cI;
+      return $.ds;
     }
   );
   var $author$project$View$Sidebar$metadataEntries = function(manifest) {
@@ -23617,24 +24169,6 @@
     ]
   );
   var $author$project$View$Sidebar$viewMetadataContent = function(model) {
-    var maybeManifest = (function() {
-      var _v1 = model.L;
-      switch (_v1.$) {
-        case 2:
-          var manifest = _v1.a;
-          return $elm$core$Maybe$Just(manifest);
-        case 3:
-          var _v2 = model.aM;
-          if (_v2.$ === 2) {
-            var manifest = _v2.a;
-            return $elm$core$Maybe$Just(manifest);
-          } else {
-            return $elm$core$Maybe$Nothing;
-          }
-        default:
-          return $elm$core$Maybe$Nothing;
-      }
-    })();
     return A2(
       $rtfeldman$elm_css$Html$Styled$div,
       _List_fromArray(
@@ -23643,8 +24177,9 @@
         ]
       ),
       (function() {
-        if (!maybeManifest.$) {
-          var manifest = maybeManifest.a;
+        var _v0 = $author$project$Model$currentManifest(model);
+        if (!_v0.$) {
+          var manifest = _v0.a;
           return _List_fromArray(
             [
               A2(
@@ -23683,6 +24218,92 @@
       })()
     );
   };
+  var $author$project$Styles$sidebarPaneHidden = _List_fromArray(
+    [
+      A2($rtfeldman$elm_css$Css$property, "opacity", "0"),
+      A2($rtfeldman$elm_css$Css$property, "pointer-events", "none"),
+      A2($rtfeldman$elm_css$Css$property, "visibility", "hidden")
+    ]
+  );
+  var $author$project$View$Sidebar$viewSidebarPane = F3(
+    function(current, target, content) {
+      return A2(
+        $rtfeldman$elm_css$Html$Styled$div,
+        _List_fromArray(
+          [
+            $rtfeldman$elm_css$Html$Styled$Attributes$css(
+              A3(
+                $author$project$Styles$styleIf,
+                !_Utils_eq(current, target),
+                $author$project$Styles$sidebarPaneHidden,
+                $author$project$Styles$sidebarPane
+              )
+            )
+          ]
+        ),
+        _List_fromArray(
+          [content]
+        )
+      );
+    }
+  );
+  var $author$project$Styles$sidebarTabButton = _List_fromArray(
+    [
+      $rtfeldman$elm_css$Css$flex(
+        $rtfeldman$elm_css$Css$num(1)
+      ),
+      $rtfeldman$elm_css$Css$backgroundColor($rtfeldman$elm_css$Css$transparent),
+      A3(
+        $rtfeldman$elm_css$Css$border3,
+        $rtfeldman$elm_css$Css$px(0),
+        $rtfeldman$elm_css$Css$solid,
+        $rtfeldman$elm_css$Css$transparent
+      ),
+      A2(
+        $rtfeldman$elm_css$Css$padding2,
+        $rtfeldman$elm_css$Css$px(10),
+        $rtfeldman$elm_css$Css$px(12)
+      ),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.bw),
+      $rtfeldman$elm_css$Css$textTransform($rtfeldman$elm_css$Css$uppercase),
+      $rtfeldman$elm_css$Css$cursor($rtfeldman$elm_css$Css$pointer),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B)
+    ]
+  );
+  var $author$project$Styles$sidebarTabButtonActive = _List_fromArray(
+    [
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.aa),
+      $rtfeldman$elm_css$Css$fontWeight(
+        $rtfeldman$elm_css$Css$int(600)
+      )
+    ]
+  );
+  var $author$project$View$Sidebar$viewSidebarTab = F4(
+    function(current, target, label, msg) {
+      return A2(
+        $rtfeldman$elm_css$Html$Styled$button,
+        _List_fromArray(
+          [
+            $rtfeldman$elm_css$Html$Styled$Attributes$css(
+              A3(
+                $author$project$Styles$styleIf,
+                _Utils_eq(current, target),
+                $author$project$Styles$sidebarTabButtonActive,
+                $author$project$Styles$sidebarTabButton
+              )
+            ),
+            $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
+            $rtfeldman$elm_css$Html$Styled$Events$onClick(msg)
+          ]
+        ),
+        _List_fromArray(
+          [
+            $rtfeldman$elm_css$Html$Styled$text(label)
+          ]
+        )
+      );
+    }
+  );
   var $rtfeldman$elm_css$Css$overflowX = $rtfeldman$elm_css$Css$prop1("overflow-x");
   var $author$project$Styles$thumbs = _List_fromArray(
     [
@@ -23699,7 +24320,7 @@
       A2($rtfeldman$elm_css$Css$property, "align-content", "start"),
       A2($rtfeldman$elm_css$Css$property, "gap", "10px"),
       A2($rtfeldman$elm_css$Css$property, "scroll-behavior", "smooth"),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.ar),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.at),
       A2(
         $rtfeldman$elm_css$Css$padding2,
         $rtfeldman$elm_css$Css$px(12),
@@ -23745,6 +24366,15 @@
     return { $: 14, a };
   };
   var $rtfeldman$elm_css$Html$Styled$Attributes$attribute = $rtfeldman$elm_css$VirtualDom$Styled$attribute;
+  var $author$project$Model$pageViewStartIndex = F3(
+    function(viewMode, shiftByOne, index) {
+      if (!viewMode) {
+        return index;
+      } else {
+        return shiftByOne ? !index ? 0 : A2($elm$core$Basics$modBy, 2, index) === 1 ? index : index - 1 : index - A2($elm$core$Basics$modBy, 2, index);
+      }
+    }
+  );
   var $author$project$View$Sidebar$isThumbnailActive = F4(
     function(viewMode, shiftByOne, selectedIndex, index) {
       if (!selectedIndex.$) {
@@ -23755,13 +24385,8 @@
           if (shiftByOne && !selected) {
             return !index;
           } else {
-            if (shiftByOne) {
-              var startIndex = A2($elm$core$Basics$modBy, 2, selected) === 1 ? selected : selected - 1;
-              return _Utils_eq(index, startIndex) || _Utils_eq(index, startIndex + 1);
-            } else {
-              var startIndex = selected - A2($elm$core$Basics$modBy, 2, selected);
-              return _Utils_eq(index, startIndex) || _Utils_eq(index, startIndex + 1);
-            }
+            var startIndex = A3($author$project$Model$pageViewStartIndex, 1, shiftByOne, selected);
+            return _Utils_eq(index, startIndex) || _Utils_eq(index, startIndex + 1);
           }
         }
       } else {
@@ -23782,7 +24407,7 @@
           $rtfeldman$elm_css$Css$border3,
           $rtfeldman$elm_css$Css$px(1),
           $rtfeldman$elm_css$Css$solid,
-          $author$project$Theme$theme.ah
+          $author$project$Theme$theme.au
         ),
         $rtfeldman$elm_css$Css$textAlign($rtfeldman$elm_css$Css$left),
         A2($rtfeldman$elm_css$Css$property, "max-width", "none"),
@@ -23812,20 +24437,20 @@
   );
   var $author$project$Styles$thumbsItemActive = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$borderColor($author$project$Theme$theme.ct),
+      $rtfeldman$elm_css$Css$borderColor($author$project$Theme$theme.cZ),
       A4(
         $rtfeldman$elm_css$Css$boxShadow4,
         $rtfeldman$elm_css$Css$px(0),
         $rtfeldman$elm_css$Css$px(0),
         $rtfeldman$elm_css$Css$px(0),
-        $author$project$Theme$theme.gF
+        $author$project$Theme$theme.gT
       ),
-      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.ar),
+      $rtfeldman$elm_css$Css$backgroundColor($author$project$Theme$theme.at),
       A3(
         $rtfeldman$elm_css$Css$outline3,
         $rtfeldman$elm_css$Css$px(2),
         $rtfeldman$elm_css$Css$solid,
-        $author$project$Theme$theme.ct
+        $author$project$Theme$theme.cZ
       ),
       A2($rtfeldman$elm_css$Css$property, "outline-offset", "2px")
     ]
@@ -23835,16 +24460,16 @@
       $rtfeldman$elm_css$Css$marginTop(
         $rtfeldman$elm_css$Css$px(6)
       ),
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.a_),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.aJ),
       $rtfeldman$elm_css$Css$lineHeight(
         $rtfeldman$elm_css$Css$num(1.3)
       ),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.gO)
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.g0)
     ]
   );
   var $author$project$Styles$thumbsLabelActive = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.ao)
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aa)
     ]
   );
   var $author$project$View$Sidebar$viewThumbnail = F4(
@@ -23857,18 +24482,18 @@
         A2(
           $elm$core$Maybe$map,
           function($) {
-            return $.e4;
+            return $.fm;
           },
           $author$project$Model$primaryImage(page)
         )
       );
       var isActive = A4($author$project$View$Sidebar$isThumbnailActive, viewMode, shiftByOne, selectedIndex, index);
-      var itemClass = isActive ? _Utils_ap($author$project$Styles$thumbsItem, $author$project$Styles$thumbsItemActive) : $author$project$Styles$thumbsItem;
-      var labelStyles = isActive ? _Utils_ap($author$project$Styles$thumbsLabel, $author$project$Styles$thumbsLabelActive) : $author$project$Styles$thumbsLabel;
-      var hasChoices = $elm$core$List$length(page.dZ) > 1;
+      var hasChoices = $elm$core$List$length(page.ew) > 1;
       var attrs = _List_fromArray(
         [
-          $rtfeldman$elm_css$Html$Styled$Attributes$css(itemClass),
+          $rtfeldman$elm_css$Html$Styled$Attributes$css(
+            A3($author$project$Styles$styleIf, isActive, $author$project$Styles$thumbsItemActive, $author$project$Styles$thumbsItem)
+          ),
           $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
           $rtfeldman$elm_css$Html$Styled$Attributes$id(
             "thumb-" + $elm$core$String$fromInt(index)
@@ -23905,13 +24530,15 @@
               $rtfeldman$elm_css$Html$Styled$div,
               _List_fromArray(
                 [
-                  $rtfeldman$elm_css$Html$Styled$Attributes$css(labelStyles)
+                  $rtfeldman$elm_css$Html$Styled$Attributes$css(
+                    A3($author$project$Styles$styleIf, isActive, $author$project$Styles$thumbsLabelActive, $author$project$Styles$thumbsLabel)
+                  )
                 ]
               ),
               _List_fromArray(
                 [
                   $rtfeldman$elm_css$Html$Styled$text(
-                    hasChoices ? page.fW + " *" : page.fW
+                    hasChoices ? page.f8 + " *" : page.f8
                   )
                 ]
               )
@@ -23923,19 +24550,19 @@
   );
   var $author$project$View$Sidebar$viewThumbnails = F2(
     function(_v0, pages) {
-      var fullscreen = _v0.bU;
-      var selectedIndex = _v0.S;
-      var shiftByOne = _v0.bB;
-      var thumbsInstantScroll = _v0.aA;
-      var viewMode = _v0.bI;
-      var viewingDirection = _v0.fg;
-      var thumbStyles = fullscreen ? _Utils_ap($author$project$Styles$thumbs, $author$project$Styles$thumbsFullscreen) : $author$project$Styles$thumbs;
-      var indexedPages = A2($elm$core$List$indexedMap, $elm$core$Tuple$pair, pages);
+      var fullscreen = _v0.b9;
+      var selectedIndex = _v0.V;
+      var shiftByOne = _v0.bG;
+      var thumbsInstantScroll = _v0.aE;
+      var viewMode = _v0.bN;
+      var viewingDirection = _v0.fu;
       return A2(
         $rtfeldman$elm_css$Html$Styled$div,
         _List_fromArray(
           [
-            $rtfeldman$elm_css$Html$Styled$Attributes$css(thumbStyles),
+            $rtfeldman$elm_css$Html$Styled$Attributes$css(
+              A3($author$project$Styles$styleIf, fullscreen, $author$project$Styles$thumbsFullscreen, $author$project$Styles$thumbs)
+            ),
             $rtfeldman$elm_css$Html$Styled$Attributes$id("thumbs"),
             A2(
               $rtfeldman$elm_css$Html$Styled$Attributes$style,
@@ -23952,33 +24579,16 @@
         A2(
           $elm$core$List$map,
           A3($author$project$View$Sidebar$viewThumbnail, viewMode, shiftByOne, selectedIndex),
-          indexedPages
+          A2($elm$core$List$indexedMap, $elm$core$Tuple$pair, pages)
         )
       );
     }
   );
   var $author$project$View$Sidebar$viewSidebarPanel = function(model) {
-    var currentManifest = (function() {
-      var _v1 = model.L;
-      switch (_v1.$) {
-        case 2:
-          var manifest = _v1.a;
-          return $elm$core$Maybe$Just(manifest);
-        case 3:
-          var _v2 = model.aM;
-          if (_v2.$ === 2) {
-            var manifest = _v2.a;
-            return $elm$core$Maybe$Just(manifest);
-          } else {
-            return $elm$core$Maybe$Nothing;
-          }
-        default:
-          return $elm$core$Maybe$Nothing;
-      }
-    })();
+    var maybeManifest = $author$project$Model$currentManifest(model);
     var hasContents = (function() {
-      if (!currentManifest.$) {
-        var manifest = currentManifest.a;
+      if (!maybeManifest.$) {
+        var manifest = maybeManifest.a;
         return A2(
           $elm$core$Maybe$withDefault,
           false,
@@ -23994,52 +24604,25 @@
     })();
     var contentsTab = hasContents ? _List_fromArray(
       [
-        A2(
-          $rtfeldman$elm_css$Html$Styled$button,
-          _List_fromArray(
-            [
-              $rtfeldman$elm_css$Html$Styled$Attributes$css(
-                _Utils_ap(
-                  $author$project$Styles$sidebarTabButton,
-                  model.z === 3 ? $author$project$Styles$sidebarTabButtonActive : _List_Nil
-                )
-              ),
-              $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
-              $rtfeldman$elm_css$Html$Styled$Events$onClick($author$project$Msg$UserToggledContents)
-            ]
-          ),
-          _List_fromArray(
-            [
-              $rtfeldman$elm_css$Html$Styled$text("Contents")
-            ]
-          )
-        )
+        A4($author$project$View$Sidebar$viewSidebarTab, model.D, 3, "Contents", $author$project$Msg$UserToggledContents)
       ]
     ) : _List_Nil;
     var contentsPane = hasContents ? _List_fromArray(
       [
-        A2(
-          $rtfeldman$elm_css$Html$Styled$div,
-          _List_fromArray(
-            [
-              $rtfeldman$elm_css$Html$Styled$Attributes$css(
-                _Utils_ap(
-                  $author$project$Styles$sidebarPane,
-                  model.z === 3 ? _List_Nil : $author$project$Styles$sidebarPaneHidden
-                )
-              )
-            ]
-          ),
-          _List_fromArray(
-            [
-              $author$project$View$Sidebar$viewContentsContent(model)
-            ]
-          )
+        A3(
+          $author$project$View$Sidebar$viewSidebarPane,
+          model.D,
+          3,
+          $author$project$View$Sidebar$viewContentsContent(model)
         )
       ]
     ) : _List_Nil;
-    var baseStyles = model.bU ? _Utils_ap($author$project$Styles$sidebarPanel, $author$project$Styles$sidebarPanelFullscreen) : $author$project$Styles$sidebarPanel;
-    var appliedStyles = $author$project$View$Sidebar$isSidebarVisible(model.z) ? baseStyles : _Utils_ap(baseStyles, $author$project$Styles$sidebarPanelHidden);
+    var appliedStyles = A3(
+      $author$project$Styles$styleIf,
+      !$author$project$View$Sidebar$isSidebarVisible(model.D),
+      $author$project$Styles$sidebarPanelHidden,
+      A3($author$project$Styles$styleIf, model.b9, $author$project$Styles$sidebarPanelFullscreen, $author$project$Styles$sidebarPanel)
+    );
     return A2(
       $rtfeldman$elm_css$Html$Styled$div,
       _List_fromArray(
@@ -24048,7 +24631,7 @@
           A2(
             $rtfeldman$elm_css$Html$Styled$Attributes$style,
             "width",
-            $author$project$View$Sidebar$isSidebarVisible(model.z) ? $elm$core$String$fromInt(model.cS) + "px" : "0px"
+            $author$project$View$Sidebar$isSidebarVisible(model.D) ? $elm$core$String$fromInt(model.dJ) + "px" : "0px"
           )
         ]
       ),
@@ -24064,46 +24647,8 @@
             _Utils_ap(
               _List_fromArray(
                 [
-                  A2(
-                    $rtfeldman$elm_css$Html$Styled$button,
-                    _List_fromArray(
-                      [
-                        $rtfeldman$elm_css$Html$Styled$Attributes$css(
-                          _Utils_ap(
-                            $author$project$Styles$sidebarTabButton,
-                            model.z === 1 ? $author$project$Styles$sidebarTabButtonActive : _List_Nil
-                          )
-                        ),
-                        $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
-                        $rtfeldman$elm_css$Html$Styled$Events$onClick($author$project$Msg$UserToggledThumbnails)
-                      ]
-                    ),
-                    _List_fromArray(
-                      [
-                        $rtfeldman$elm_css$Html$Styled$text("Thumbnails")
-                      ]
-                    )
-                  ),
-                  A2(
-                    $rtfeldman$elm_css$Html$Styled$button,
-                    _List_fromArray(
-                      [
-                        $rtfeldman$elm_css$Html$Styled$Attributes$css(
-                          _Utils_ap(
-                            $author$project$Styles$sidebarTabButton,
-                            model.z === 2 ? $author$project$Styles$sidebarTabButtonActive : _List_Nil
-                          )
-                        ),
-                        $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
-                        $rtfeldman$elm_css$Html$Styled$Events$onClick($author$project$Msg$UserToggledMetadata)
-                      ]
-                    ),
-                    _List_fromArray(
-                      [
-                        $rtfeldman$elm_css$Html$Styled$text("Metadata")
-                      ]
-                    )
-                  )
+                  A4($author$project$View$Sidebar$viewSidebarTab, model.D, 1, "Thumbnails", $author$project$Msg$UserToggledThumbnails),
+                  A4($author$project$View$Sidebar$viewSidebarTab, model.D, 2, "Metadata", $author$project$Msg$UserToggledMetadata)
                 ]
               ),
               contentsTab
@@ -24119,56 +24664,32 @@
             _Utils_ap(
               _List_fromArray(
                 [
-                  A2(
-                    $rtfeldman$elm_css$Html$Styled$div,
-                    _List_fromArray(
-                      [
-                        $rtfeldman$elm_css$Html$Styled$Attributes$css(
-                          _Utils_ap(
-                            $author$project$Styles$sidebarPane,
-                            model.z === 1 ? _List_Nil : $author$project$Styles$sidebarPaneHidden
-                          )
+                  A3(
+                    $author$project$View$Sidebar$viewSidebarPane,
+                    model.D,
+                    1,
+                    A2(
+                      $author$project$View$Sidebar$viewThumbnails,
+                      {
+                        b9: model.b9,
+                        V: model.V,
+                        bG: model.bG,
+                        aE: model.aE,
+                        bN: model.bN,
+                        fu: A2(
+                          $elm$core$Maybe$withDefault,
+                          0,
+                          A2($elm$core$Maybe$map, $author$project$IIIF$Manifest$toViewingDirection, maybeManifest)
                         )
-                      ]
-                    ),
-                    _List_fromArray(
-                      [
-                        A2(
-                          $author$project$View$Sidebar$viewThumbnails,
-                          {
-                            bU: model.bU,
-                            S: model.S,
-                            bB: model.bB,
-                            aA: model.aA,
-                            bI: model.bI,
-                            fg: A2(
-                              $elm$core$Maybe$withDefault,
-                              0,
-                              A2($elm$core$Maybe$map, $author$project$IIIF$Manifest$toViewingDirection, currentManifest)
-                            )
-                          },
-                          model.b8
-                        )
-                      ]
+                      },
+                      model.dA
                     )
                   ),
-                  A2(
-                    $rtfeldman$elm_css$Html$Styled$div,
-                    _List_fromArray(
-                      [
-                        $rtfeldman$elm_css$Html$Styled$Attributes$css(
-                          _Utils_ap(
-                            $author$project$Styles$sidebarPane,
-                            model.z === 2 ? _List_Nil : $author$project$Styles$sidebarPaneHidden
-                          )
-                        )
-                      ]
-                    ),
-                    _List_fromArray(
-                      [
-                        $author$project$View$Sidebar$viewMetadataContent(model)
-                      ]
-                    )
+                  A3(
+                    $author$project$View$Sidebar$viewSidebarPane,
+                    model.D,
+                    2,
+                    $author$project$View$Sidebar$viewMetadataContent(model)
                   )
                 ]
               ),
@@ -24180,17 +24701,23 @@
     );
   };
   var $author$project$Msg$UserStartedSidebarResize = function(a) {
-    return { $: 80, a };
+    return { $: 41, a };
   };
   var $author$project$Styles$sidebarResizer = $author$project$Styles$resizerBase;
   var $author$project$Styles$sidebarResizerHidden = $author$project$Styles$resizerHidden;
   var $author$project$View$Sidebar$viewSidebarResizer = function(model) {
-    var resizerStyles = $author$project$View$Sidebar$isSidebarVisible(model.z) ? $author$project$Styles$sidebarResizer : _Utils_ap($author$project$Styles$sidebarResizer, $author$project$Styles$sidebarResizerHidden);
     return A2(
       $rtfeldman$elm_css$Html$Styled$div,
       _List_fromArray(
         [
-          $rtfeldman$elm_css$Html$Styled$Attributes$css(resizerStyles),
+          $rtfeldman$elm_css$Html$Styled$Attributes$css(
+            A3(
+              $author$project$Styles$styleIf,
+              !$author$project$View$Sidebar$isSidebarVisible(model.D),
+              $author$project$Styles$sidebarResizerHidden,
+              $author$project$Styles$sidebarResizer
+            )
+          ),
           A2(
             $rtfeldman$elm_css$Html$Styled$Events$on,
             "mousedown",
@@ -24209,14 +24736,14 @@
       )
     );
   };
-  var $author$project$Msg$UserClickedOpenManifestInfo = { $: 29 };
-  var $author$project$Msg$UserClickedOpenPageView = { $: 25 };
-  var $author$project$Msg$UserClickedZoomIn = { $: 82 };
-  var $author$project$Msg$UserClickedZoomOut = { $: 83 };
-  var $author$project$Msg$UserToggledFullscreen = { $: 33 };
-  var $author$project$Msg$UserToggledShiftByOne = { $: 44 };
-  var $author$project$Msg$UserToggledSidebar = { $: 41 };
-  var $author$project$Msg$UserToggledTwoUp = { $: 48 };
+  var $author$project$Msg$UserClickedOpenManifestInfo = { $: 22 };
+  var $author$project$Msg$UserClickedOpenPageView = { $: 17 };
+  var $author$project$Msg$UserClickedZoomIn = { $: 43 };
+  var $author$project$Msg$UserClickedZoomOut = { $: 44 };
+  var $author$project$Msg$UserToggledFullscreen = { $: 26 };
+  var $author$project$Msg$UserToggledShiftByOne = { $: 32 };
+  var $author$project$Msg$UserToggledSidebar = { $: 31 };
+  var $author$project$Msg$UserToggledTwoUp = { $: 34 };
   var $author$project$Styles$canvasToolbar = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$displayFlex,
@@ -24232,8 +24759,7 @@
   var $author$project$Styles$canvasToolbarSection = _List_fromArray(
     [
       $rtfeldman$elm_css$Css$displayFlex,
-      $rtfeldman$elm_css$Css$alignItems($rtfeldman$elm_css$Css$center),
-      A2($rtfeldman$elm_css$Css$property, "gap", "8px")
+      $rtfeldman$elm_css$Css$alignItems($rtfeldman$elm_css$Css$center)
     ]
   );
   var $rtfeldman$elm_css$Css$marginLeft = $rtfeldman$elm_css$Css$prop1("margin-left");
@@ -24242,23 +24768,6 @@
     _List_fromArray(
       [
         $rtfeldman$elm_css$Css$marginLeft($rtfeldman$elm_css$Css$auto)
-      ]
-    )
-  );
-  var $author$project$View$Icons$hideSidebar = A2(
-    $author$project$View$Icons$icon,
-    "0 0 640 512",
-    _List_fromArray(
-      [
-        A2(
-          $rtfeldman$elm_css$Svg$Styled$path,
-          _List_fromArray(
-            [
-              $rtfeldman$elm_css$Svg$Styled$Attributes$d("M24 64c13.3 0 24 10.7 24 24l0 336c0 13.3-10.7 24-24 24s-24-10.7-24-24L0 88C0 74.7 10.7 64 24 64zm217 71c9.4 9.4 9.4 24.6 0 33.9l-63 63 284.1 0-63-63c-9.4-9.4-9.4-24.6 0-33.9s24.6-9.4 33.9 0L537 239c9.4 9.4 9.4 24.6 0 33.9L433 377c-9.4 9.4-24.6 9.4-33.9 0s-9.4-24.6 0-33.9l63-63-284.1 0 63 63c9.4 9.4 9.4 24.6 0 33.9s-24.6 9.4-33.9 0L103 273c-9.4-9.4-9.4-24.6 0-33.9L207 135c9.4-9.4 24.6-9.4 33.9 0zM640 88V424c0 13.3-10.7 24-24 24s-24-10.7-24-24V88c0-13.3 10.7-24 24-24s24 10.7 24 24z")
-            ]
-          ),
-          _List_Nil
-        )
       ]
     )
   );
@@ -24279,6 +24788,16 @@
       ]
     )
   );
+  var $author$project$View$Helpers$isJust = function(maybeVal) {
+    if (!maybeVal.$) {
+      return true;
+    } else {
+      return false;
+    }
+  };
+  var $author$project$View$Helpers$isNothing = function(maybeVal) {
+    return !$author$project$View$Helpers$isJust(maybeVal);
+  };
   var $author$project$View$Icons$openingPageView = A2(
     $author$project$View$Icons$icon,
     "0 0 576 512",
@@ -24364,63 +24883,42 @@
       ]
     )
   );
-  var $author$project$View$Icons$showSidebar = A2(
-    $author$project$View$Icons$icon,
-    "0 0 512 512",
-    _List_fromArray(
-      [
-        A2(
-          $rtfeldman$elm_css$Svg$Styled$path,
-          _List_fromArray(
-            [
-              $rtfeldman$elm_css$Svg$Styled$Attributes$d("M288 80V432H64c-8.8 0-16-7.2-16-16V96c0-8.8 7.2-16 16-16H288zM512 96c0-35.3-28.7-64-64-64H64C28.7 32 0 60.7 0 96V416c0 35.3 28.7 64 64 64H448c35.3 0 64-28.7 64-64V96zm-64 24c0 13.3-10.7 24-24 24H376c-13.3 0-24-10.7-24-24s10.7-24 24-24h48c13.3 0 24 10.7 24 24zm-24 72c13.3 0 24 10.7 24 24s-10.7 24-24 24H376c-13.3 0-24-10.7-24-24s10.7-24 24-24h48zm24 120c0 13.3-10.7 24-24 24H376c-13.3 0-24-10.7-24-24s10.7-24 24-24h48c13.3 0 24 10.7 24 24z")
-            ]
-          ),
-          _List_Nil
-        )
-      ]
-    )
-  );
   var $author$project$Styles$canvasLabel = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.V),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A)
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.Z),
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B)
     ]
   );
   var $author$project$Styles$canvasLabelFullscreen = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.ao)
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.aa)
     ]
   );
   var $author$project$View$Toolbar$viewCurrentLabel = function(model) {
     var labelText = (function() {
-      var _v0 = model.S;
+      var _v0 = model.V;
       if (!_v0.$) {
         var index = _v0.a;
-        if (!!model.bI) {
-          var startIndex = model.bB ? !index ? 0 : A2($elm$core$Basics$modBy, 2, index) === 1 ? index : index - 1 : index - A2($elm$core$Basics$modBy, 2, index);
+        if (!!model.bN) {
+          var startIndex = A3($author$project$Model$pageViewStartIndex, model.bN, model.bG, index);
           var secondLabel = A2(
             $elm$core$Maybe$map,
             function($) {
-              return $.fW;
+              return $.f8;
             },
-            $elm$core$List$head(
-              A2($elm$core$List$drop, startIndex + 1, model.b8)
-            )
+            A2($author$project$Model$getPageAt, startIndex + 1, model)
           );
           var firstLabel = A2(
             $elm$core$Maybe$map,
             function($) {
-              return $.fW;
+              return $.f8;
             },
-            $elm$core$List$head(
-              A2($elm$core$List$drop, startIndex, model.b8)
-            )
+            A2($author$project$Model$getPageAt, startIndex, model)
           );
           var _v1 = _Utils_Tuple2(firstLabel, secondLabel);
           if (!_v1.a.$) {
             var left = _v1.a.a;
-            if (model.bB && !startIndex) {
+            if (model.bG && !startIndex) {
               return left;
             } else {
               if (!secondLabel.$) {
@@ -24440,11 +24938,9 @@
             A2(
               $elm$core$Maybe$map,
               function($) {
-                return $.fW;
+                return $.f8;
               },
-              $elm$core$List$head(
-                A2($elm$core$List$drop, index, model.b8)
-              )
+              A2($author$project$Model$getPageAt, index, model)
             )
           );
         }
@@ -24452,7 +24948,7 @@
         return "";
       }
     })();
-    var labelStyles = model.bU ? _Utils_ap($author$project$Styles$canvasLabel, $author$project$Styles$canvasLabelFullscreen) : $author$project$Styles$canvasLabel;
+    var labelStyles = model.b9 ? _Utils_ap($author$project$Styles$canvasLabel, $author$project$Styles$canvasLabelFullscreen) : $author$project$Styles$canvasLabel;
     return A2(
       $rtfeldman$elm_css$Html$Styled$div,
       _List_fromArray(
@@ -24469,21 +24965,21 @@
   };
   var $author$project$Styles$status = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.V),
+      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.Z),
       $rtfeldman$elm_css$Css$marginBottom(
         $rtfeldman$elm_css$Css$px(12)
       ),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A)
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.B)
     ]
   );
   var $author$project$Styles$statusError = _List_fromArray(
     [
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.fz)
+      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.fN)
     ]
   );
   var $author$project$View$Toolbar$viewStatus = function(model) {
     var maybeStatus = (function() {
-      var _v0 = model.L;
+      var _v0 = model.O;
       switch (_v0.$) {
         case 0:
           return $elm$core$Maybe$Nothing;
@@ -24504,7 +25000,7 @@
             )
           );
         case 2:
-          return $elm$core$List$isEmpty(model.e5) ? $elm$core$Maybe$Just(
+          return $elm$core$List$isEmpty(model.fn) ? $elm$core$Maybe$Just(
             A2(
               $rtfeldman$elm_css$Html$Styled$div,
               _List_fromArray(
@@ -24520,7 +25016,7 @@
             )
           ) : $elm$core$Maybe$Nothing;
         case 3:
-          var _v1 = model.aM;
+          var _v1 = model.aR;
           switch (_v1.$) {
             case 0:
               return $elm$core$Maybe$Just(
@@ -24555,7 +25051,7 @@
                 )
               );
             case 2:
-              return $elm$core$List$isEmpty(model.e5) ? $elm$core$Maybe$Just(
+              return $elm$core$List$isEmpty(model.fn) ? $elm$core$Maybe$Just(
                 A2(
                   $rtfeldman$elm_css$Html$Styled$div,
                   _List_fromArray(
@@ -24613,90 +25109,6 @@
     })();
     return A2($author$project$View$Helpers$viewMaybe, $elm$core$Basics$identity, maybeStatus);
   };
-  var $author$project$Styles$canvasToolbarItem = _List_fromArray(
-    [
-      $rtfeldman$elm_css$Css$displayFlex,
-      $rtfeldman$elm_css$Css$flexDirection($rtfeldman$elm_css$Css$column),
-      $rtfeldman$elm_css$Css$alignItems($rtfeldman$elm_css$Css$center),
-      A2($rtfeldman$elm_css$Css$property, "gap", "4px"),
-      $rtfeldman$elm_css$Css$width(
-        $rtfeldman$elm_css$Css$px(100)
-      )
-    ]
-  );
-  var $author$project$Styles$canvasToolbarLabel = _List_fromArray(
-    [
-      $rtfeldman$elm_css$Css$fontSize($author$project$Theme$theme.a_),
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.A),
-      $rtfeldman$elm_css$Css$textTransform($rtfeldman$elm_css$Css$uppercase),
-      $rtfeldman$elm_css$Css$fontWeight(
-        $rtfeldman$elm_css$Css$int(600)
-      )
-    ]
-  );
-  var $author$project$Styles$canvasToolbarLabelFullscreen = _List_fromArray(
-    [
-      $rtfeldman$elm_css$Css$color($author$project$Theme$theme.ao)
-    ]
-  );
-  var $author$project$View$Toolbar$viewToolbarButtonWithDisabled = F5(
-    function(isFullscreen, label, icon, msg, isDisabled) {
-      var labelStyles = isFullscreen ? _Utils_ap($author$project$Styles$canvasToolbarLabel, $author$project$Styles$canvasToolbarLabelFullscreen) : $author$project$Styles$canvasToolbarLabel;
-      var buttonStyles = isDisabled ? _Utils_ap($author$project$Styles$canvasToolbarButton, $author$project$Styles$canvasToolbarButtonDisabled) : $author$project$Styles$canvasToolbarButton;
-      var buttonAttrs = isDisabled ? _List_fromArray(
-        [
-          $rtfeldman$elm_css$Html$Styled$Attributes$css(buttonStyles),
-          $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
-          $rtfeldman$elm_css$Html$Styled$Attributes$title(label),
-          $rtfeldman$elm_css$Html$Styled$Attributes$disabled(true)
-        ]
-      ) : _List_fromArray(
-        [
-          $rtfeldman$elm_css$Html$Styled$Attributes$css(buttonStyles),
-          $rtfeldman$elm_css$Html$Styled$Attributes$type_("button"),
-          $rtfeldman$elm_css$Html$Styled$Events$onClick(msg),
-          $rtfeldman$elm_css$Html$Styled$Attributes$title(label)
-        ]
-      );
-      return A2(
-        $rtfeldman$elm_css$Html$Styled$div,
-        _List_fromArray(
-          [
-            $rtfeldman$elm_css$Html$Styled$Attributes$css($author$project$Styles$canvasToolbarItem)
-          ]
-        ),
-        _List_fromArray(
-          [
-            A2(
-              $rtfeldman$elm_css$Html$Styled$button,
-              buttonAttrs,
-              _List_fromArray(
-                [icon]
-              )
-            ),
-            A2(
-              $rtfeldman$elm_css$Html$Styled$div,
-              _List_fromArray(
-                [
-                  $rtfeldman$elm_css$Html$Styled$Attributes$css(labelStyles)
-                ]
-              ),
-              _List_fromArray(
-                [
-                  $rtfeldman$elm_css$Html$Styled$text(label)
-                ]
-              )
-            )
-          ]
-        )
-      );
-    }
-  );
-  var $author$project$View$Toolbar$viewToolbarButton = F4(
-    function(isFullscreen, label, icon, msg) {
-      return A5($author$project$View$Toolbar$viewToolbarButtonWithDisabled, isFullscreen, label, icon, msg, false);
-    }
-  );
   var $author$project$View$Icons$zoomIn = A2(
     $author$project$View$Icons$icon,
     "0 0 512 512",
@@ -24732,23 +25144,9 @@
     )
   );
   var $author$project$View$Toolbar$viewToolbar = function(model) {
-    var manifestLoaded = (function() {
-      var _v0 = model.L;
-      switch (_v0.$) {
-        case 2:
-          return true;
-        case 3:
-          var _v1 = model.aM;
-          if (_v1.$ === 2) {
-            return true;
-          } else {
-            return false;
-          }
-        default:
-          return false;
-      }
-    })();
-    var controlsDisabled = !manifestLoaded;
+    var controlsDisabled = $author$project$View$Helpers$isNothing(
+      $author$project$Model$currentManifest(model)
+    );
     return A2(
       $rtfeldman$elm_css$Html$Styled$div,
       _List_fromArray(
@@ -24767,8 +25165,22 @@
             ),
             _List_fromArray(
               [
-                A5($author$project$View$Toolbar$viewToolbarButtonWithDisabled, model.bU, "Zoom Out", $author$project$View$Icons$zoomOut, $author$project$Msg$UserClickedZoomOut, controlsDisabled),
-                A5($author$project$View$Toolbar$viewToolbarButtonWithDisabled, model.bU, "Zoom In", $author$project$View$Icons$zoomIn, $author$project$Msg$UserClickedZoomIn, controlsDisabled)
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: $author$project$View$Icons$zoomOut,
+                    eC: model.b9,
+                    f8: "Zoom Out",
+                    dz: controlsDisabled ? $elm$core$Maybe$Nothing : $elm$core$Maybe$Just($author$project$Msg$UserClickedZoomOut)
+                  }
+                ),
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: $author$project$View$Icons$zoomIn,
+                    eC: model.b9,
+                    f8: "Zoom In",
+                    dz: controlsDisabled ? $elm$core$Maybe$Nothing : $elm$core$Maybe$Just($author$project$Msg$UserClickedZoomIn)
+                  }
+                )
               ]
             )
           ),
@@ -24783,38 +25195,53 @@
               [
                 $author$project$View$Toolbar$viewStatus(model),
                 $author$project$View$Toolbar$viewCurrentLabel(model),
-                A5($author$project$View$Toolbar$viewToolbarButtonWithDisabled, model.bU, "Page View", $author$project$View$Icons$pageViewOpen, $author$project$Msg$UserClickedOpenPageView, controlsDisabled),
-                A5($author$project$View$Toolbar$viewToolbarButtonWithDisabled, model.bU, "Manifest Info", $author$project$View$Icons$info, $author$project$Msg$UserClickedOpenManifestInfo, controlsDisabled),
-                A5(
-                  $author$project$View$Toolbar$viewToolbarButtonWithDisabled,
-                  model.bU,
-                  !model.bI ? "Two Page" : "One Page",
-                  !model.bI ? $author$project$View$Icons$openingPageView : $author$project$View$Icons$scrollingPageView,
-                  $author$project$Msg$UserToggledTwoUp,
-                  controlsDisabled
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: $author$project$View$Icons$pageViewOpen,
+                    eC: model.b9,
+                    f8: "Page View",
+                    dz: controlsDisabled ? $elm$core$Maybe$Nothing : $elm$core$Maybe$Just($author$project$Msg$UserClickedOpenPageView)
+                  }
                 ),
-                A5(
-                  $author$project$View$Toolbar$viewToolbarButtonWithDisabled,
-                  model.bU,
-                  "Shift Page",
-                  model.bB ? $author$project$View$Icons$shiftLeft : $author$project$View$Icons$shiftRight,
-                  $author$project$Msg$UserToggledShiftByOne,
-                  controlsDisabled || !model.bI
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: $author$project$View$Icons$info,
+                    eC: model.b9,
+                    f8: "Manifest Info",
+                    dz: controlsDisabled ? $elm$core$Maybe$Nothing : $elm$core$Maybe$Just($author$project$Msg$UserClickedOpenManifestInfo)
+                  }
                 ),
-                A5(
-                  $author$project$View$Toolbar$viewToolbarButtonWithDisabled,
-                  model.bU,
-                  !!model.z ? "Hide Sidebar" : "Show Sidebar",
-                  !!model.z ? $author$project$View$Icons$hideSidebar : $author$project$View$Icons$showSidebar,
-                  $author$project$Msg$UserToggledSidebar,
-                  controlsDisabled
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: !model.bN ? $author$project$View$Icons$openingPageView : $author$project$View$Icons$scrollingPageView,
+                    eC: model.b9,
+                    f8: !model.bN ? "Two Page" : "One Page",
+                    dz: controlsDisabled ? $elm$core$Maybe$Nothing : $elm$core$Maybe$Just($author$project$Msg$UserToggledTwoUp)
+                  }
                 ),
-                A4(
-                  $author$project$View$Toolbar$viewToolbarButton,
-                  model.bU,
-                  model.bU ? "Exit Full" : "Fullscreen",
-                  model.bU ? $author$project$View$Icons$fromFullscreen : $author$project$View$Icons$toFullscreen,
-                  $author$project$Msg$UserToggledFullscreen
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: model.bG ? $author$project$View$Icons$shiftLeft : $author$project$View$Icons$shiftRight,
+                    eC: model.b9,
+                    f8: "Shift Page",
+                    dz: controlsDisabled || !model.bN ? $elm$core$Maybe$Nothing : $elm$core$Maybe$Just($author$project$Msg$UserToggledShiftByOne)
+                  }
+                ),
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: !!model.D ? $author$project$View$Icons$hideSidebar : $author$project$View$Icons$showSidebar,
+                    eC: model.b9,
+                    f8: !!model.D ? "Hide Sidebar" : "Show Sidebar",
+                    dz: controlsDisabled ? $elm$core$Maybe$Nothing : $elm$core$Maybe$Just($author$project$Msg$UserToggledSidebar)
+                  }
+                ),
+                $author$project$View$Helpers$viewButton(
+                  {
+                    eu: model.b9 ? $author$project$View$Icons$fromFullscreen : $author$project$View$Icons$toFullscreen,
+                    eC: model.b9,
+                    f8: model.b9 ? "Exit Full" : "Fullscreen",
+                    dz: $elm$core$Maybe$Just($author$project$Msg$UserToggledFullscreen)
+                  }
                 )
               ]
             )
@@ -24824,8 +25251,8 @@
     );
   };
   var $author$project$View$view = function(model) {
-    var appStyles = model.bU ? _Utils_ap($author$project$Styles$app, $author$project$Styles$appFullscreen) : $author$project$Styles$app;
-    var appBodyStyles = model.bU ? _Utils_ap($author$project$Styles$appBody, $author$project$Styles$appBodyFullscreen) : $author$project$Styles$appBody;
+    var appStyles = model.b9 ? _Utils_ap($author$project$Styles$app, $author$project$Styles$appFullscreen) : $author$project$Styles$app;
+    var appBodyStyles = model.b9 ? _Utils_ap($author$project$Styles$appBody, $author$project$Styles$appBodyFullscreen) : $author$project$Styles$appBody;
     return A2(
       $rtfeldman$elm_css$Html$Styled$div,
       _List_Nil,
@@ -24871,7 +25298,7 @@
                         _List_fromArray(
                           [
                             $rtfeldman$elm_css$Html$Styled$Attributes$css(
-                              $author$project$View$canvasColumnStyles(model.bU)
+                              $author$project$View$canvasColumnStyles(model.b9)
                             )
                           ]
                         ),
@@ -24879,8 +25306,8 @@
                           [
                             A3(
                               $author$project$View$viewCanvas,
-                              model.bU,
-                              model.au,
+                              model.b9,
+                              model.ax,
                               $author$project$View$hasCollectionSidebar(model)
                             )
                           ]
@@ -24915,10 +25342,10 @@
   };
   var $author$project$Main$main = $elm$browser$Browser$element(
     {
-      fT: $author$project$Main$init,
-      gK: $author$project$Main$subscriptions,
-      gT: $author$project$Main$update,
-      gX: A2($elm$core$Basics$composeR, $author$project$View$view, $rtfeldman$elm_css$Html$Styled$toUnstyled)
+      f5: $author$project$Main$init,
+      gY: $author$project$Main$subscriptions,
+      g5: $author$project$Main$update,
+      g9: A2($elm$core$Basics$composeR, $author$project$View$view, $rtfeldman$elm_css$Html$Styled$toUnstyled)
     }
   );
   var Elm = { "Main": { "init": $author$project$Main$main(
@@ -24935,7 +25362,7 @@
                   $elm$json$Json$Decode$andThen,
                   function(acceptHeaders) {
                     return $elm$json$Json$Decode$succeed(
-                      { aC: acceptHeaders, cL: objectData, cR: showSidebar, cg: showTitle }
+                      { aG: acceptHeaders, dx: objectData, dI: showSidebar, cJ: showTitle }
                     );
                   },
                   A2(
@@ -25259,46 +25686,33 @@
       viewer.removeEventListener(name, handler);
     }
   };
+  var simpleFilterMappings = [
+    { enabled: "thresholdEnabled", filter: "THRESHOLDING", args: ["threshold"] },
+    { enabled: "brightnessEnabled", filter: "BRIGHTNESS", args: ["brightness"] },
+    { enabled: "saturationEnabled", filter: "SATURATION", args: ["saturation"] },
+    { enabled: "vibranceEnabled", filter: "VIBRANCE", args: ["vibrance"] },
+    { enabled: "hueEnabled", filter: "HUE", args: ["hue"] },
+    { enabled: "ccRedEnabled", filter: "CC_RED", args: ["ccRed"] },
+    { enabled: "ccGreenEnabled", filter: "CC_GREEN", args: ["ccGreen"] },
+    { enabled: "ccBlueEnabled", filter: "CC_BLUE", args: ["ccBlue"] },
+    { enabled: "contrastEnabled", filter: "CONTRAST", args: ["contrast"] },
+    { enabled: "gammaEnabled", filter: "GAMMA", args: ["gamma"] },
+    { enabled: "grayscale", filter: "GREYSCALE" },
+    { enabled: "invert", filter: "INVERT" },
+    { enabled: "normalizeEnabled", filter: "BACKGROUND_NORMALIZE", args: ["normalizeStrength"] },
+    { enabled: "unsharpEnabled", filter: "UNSHARP_MASK", args: ["unsharpAmount"] }
+  ];
   var buildFilterOptions = (filters) => {
+    var _a, _b;
     if (!filters) {
       return { filters: [], loadMode: "sync" };
     }
     const processors = [];
-    if (filters.thresholdEnabled) {
-      processors.push(OpenSeadragon.Filters.THRESHOLDING(filters.threshold));
-    }
-    if (filters.brightnessEnabled) {
-      processors.push(OpenSeadragon.Filters.BRIGHTNESS(filters.brightness));
-    }
-    if (filters.saturationEnabled) {
-      processors.push(OpenSeadragon.Filters.SATURATION(filters.saturation));
-    }
-    if (filters.vibranceEnabled) {
-      processors.push(OpenSeadragon.Filters.VIBRANCE(filters.vibrance));
-    }
-    if (filters.hueEnabled) {
-      processors.push(OpenSeadragon.Filters.HUE(filters.hue));
-    }
-    if (filters.ccRedEnabled) {
-      processors.push(OpenSeadragon.Filters.CC_RED(filters.ccRed));
-    }
-    if (filters.ccGreenEnabled) {
-      processors.push(OpenSeadragon.Filters.CC_GREEN(filters.ccGreen));
-    }
-    if (filters.ccBlueEnabled) {
-      processors.push(OpenSeadragon.Filters.CC_BLUE(filters.ccBlue));
-    }
-    if (filters.contrastEnabled) {
-      processors.push(OpenSeadragon.Filters.CONTRAST(filters.contrast));
-    }
-    if (filters.gammaEnabled) {
-      processors.push(OpenSeadragon.Filters.GAMMA(filters.gamma));
-    }
-    if (filters.grayscale) {
-      processors.push(OpenSeadragon.Filters.GREYSCALE());
-    }
-    if (filters.invert) {
-      processors.push(OpenSeadragon.Filters.INVERT());
+    for (const mapping of simpleFilterMappings) {
+      if (filters[mapping.enabled]) {
+        const filterArgs = (_b = (_a = mapping.args) == null ? void 0 : _a.map((key) => filters[key])) != null ? _b : [];
+        processors.push(OpenSeadragon.Filters[mapping.filter](...filterArgs));
+      }
     }
     if (filters.morphEnabled) {
       const comparator = filters.morphOperation === "dilate" ? Math.max : Math.min;
@@ -25319,10 +25733,9 @@
       }
     }
     if (filters.pseudoColorEnabled) {
-      const mode = filters.pseudoColorMode || "";
       processors.push(
         OpenSeadragon.Filters.PSEUDOCOLOR(
-          mode,
+          filters.pseudoColorMode || "",
           filters.pseudoColorRed,
           filters.pseudoColorGreen,
           filters.pseudoColorBlue
@@ -25330,14 +25743,16 @@
       );
     }
     if (filters.pcaEnabled) {
-      const mode = filters.pcaMode || "";
-      processors.push(OpenSeadragon.Filters.PCA_COLOR(mode));
+      processors.push(OpenSeadragon.Filters.PCA_COLOR(filters.pcaMode || ""));
     }
-    if (filters.normalizeEnabled) {
-      processors.push(OpenSeadragon.Filters.BACKGROUND_NORMALIZE(filters.normalizeStrength));
-    }
-    if (filters.unsharpEnabled) {
-      processors.push(OpenSeadragon.Filters.UNSHARP_MASK(filters.unsharpAmount));
+    if (filters.colorReplaceEnabled) {
+      processors.push(OpenSeadragon.Filters.COLOR_REPLACE(
+        filters.colorReplaceSource || "#ffffff",
+        filters.colorReplaceTarget || "#ffffff",
+        filters.colorReplaceTolerance,
+        filters.colorReplaceBlend,
+        filters.colorReplacePreserveLum
+      ));
     }
     if (filters.adaptiveEnabled) {
       processors.push(OpenSeadragon.Filters.ADAPTIVE_THRESHOLD(
